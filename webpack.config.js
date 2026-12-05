@@ -31,6 +31,9 @@ const indexConfig = {
     ]
   },
   plugins: [
+    new webpack.DefinePlugin({
+      'process.env.LOCAL_ASSET_VERSIONS': JSON.stringify(process.env.LOCAL_ASSET_VERSIONS || '')
+    }),
     // fix "process is not defined" error:
     new webpack.ProvidePlugin({
       process: 'process/browser'
@@ -89,6 +92,9 @@ const workerConfig = {
     }
   },
   plugins: [
+    new webpack.DefinePlugin({
+      'process.env.LOCAL_ASSET_VERSIONS': JSON.stringify(process.env.LOCAL_ASSET_VERSIONS || '')
+    }),
     // fix "process is not defined" error:
     new webpack.ProvidePlugin({
       process: 'process/browser'
