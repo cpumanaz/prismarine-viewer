@@ -6,3 +6,4 @@ examples/standalone/public/index.js
 examples/standalone/public/worker.js
 examples/standalone/public/textures/
 examples/standalone/public/blocksStates/
+local-assets/

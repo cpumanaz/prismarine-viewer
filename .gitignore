@@ -13,3 +13,6 @@ examples/standalone/public/textures/
 examples/standalone/public/blocksStates/
 *.DS_Store
 test/server_*
+
+# client jar and textures extracted from it by viewer/prerender-local.js: Mojang-owned, never committed or published
+local-assets/
