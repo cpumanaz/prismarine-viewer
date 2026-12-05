@@ -59,6 +59,8 @@ class WorldRenderer {
 
           const chunkCoords = data.key.split(',')
           if (!this.loadedChunks[chunkCoords[0] + ',' + chunkCoords[2]]) return
+          // an empty section: no mesh at all, rather than one more object with nothing to draw
+          if (!data.geometry || data.geometry.positions.length === 0) return
 
           const geometry = new THREE.BufferGeometry()
           geometry.setAttribute('position', new THREE.BufferAttribute(data.geometry.positions, 3))

@@ -74,8 +74,15 @@ setInterval(() => {
     y = parseInt(y, 10)
     z = parseInt(z, 10)
     const chunk = world.getColumn(x, z)
-    if (chunk && chunk.sections[(y - (chunk.minY ?? 0)) / 16]) {
+    const section = chunk && chunk.sections[(y - (chunk.minY ?? 0)) / 16]
+    if (section) {
       delete dirtySections[key]
+      // all air: nothing to draw (the faces next to it belong to the neighbouring sections)
+      if (section.solidBlockCount === 0) {
+        postMessage({ type: 'geometry', key, geometry: null })
+        postMessage({ type: 'sectionFinished', key })
+        continue
+      }
       const geometry = getSectionGeometry(x, y, z, world, blocksStates)
       const transferable = [geometry.positions.buffer, geometry.normals.buffer, geometry.colors.buffer, geometry.uvs.buffer, geometry.animations.buffer]
       postMessage({ type: 'geometry', key, geometry }, transferable)
