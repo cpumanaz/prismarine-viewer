@@ -12,6 +12,16 @@ for (const version of supportedVersions) {
   }
 }
 
+function compare (a, b) {
+  const x = (a + '').split('.').map(Number)
+  const y = (b + '').split('.').map(Number)
+  for (let i = 0; i < 3; i++) {
+    const d = (x[i] || 0) - (y[i] || 0)
+    if (d) return d
+  }
+  return 0
+}
+
 function toMajor (version) {
   const [a, b] = (version + '').split('.')
   return a + '.' + b
@@ -26,7 +36,10 @@ function getVersion (version) {
   if (supportedVersions.indexOf(version) !== -1) return version
   const major = toMajor(version)
   if (lastOfMajor[major] === undefined) {
-    return null
+    // newer than every asset set we ship (e.g. 26.2, 26.3): the newest one that is not newer.
+    // Block data still comes from the server's own version; only textures and models are snapped.
+    const older = supportedVersions.filter(v => compare(v, version) <= 0)
+    return older.length ? older[older.length - 1] : null
   }
   return lastOfMajor[toMajor(version)]
 }
