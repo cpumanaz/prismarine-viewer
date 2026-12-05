@@ -12,6 +12,25 @@ const DEATH_TICKS = 20 // LivingEntity.tickDeath: the body is removed after 20 t
 
 const { createCanvas } = require('canvas')
 
+// Mobs newer than the model set (entities.json, 1.16-era Bedrock geometry) drawn with a relative's model and
+// their own texture, where the shapes match. Anything else alive gets a plain box (missingModel).
+const MODEL_ALIASES = {
+  glow_squid: ['squid', 'textures/entity/squid/glow_squid'],
+  bogged: ['skeleton', 'textures/entity/skeleton/bogged'],
+  parched: ['skeleton', 'textures/entity/skeleton/parched'],
+  giant: ['zombie', null],
+  illusioner: ['evoker', 'textures/entity/illager/illusioner'],
+  mannequin: ['player', null],
+  trader_llama: ['llama', null],
+  spectral_arrow: ['arrow', 'textures/entity/projectiles/arrow_spectral'],
+  furnace_minecart: ['minecart', null],
+  spawner_minecart: ['minecart', null]
+}
+for (const wood of ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'pale_oak', 'poplar']) {
+  MODEL_ALIASES[`${wood}_boat`] = ['boat', `textures/entity/boat/${wood}`]
+  MODEL_ALIASES[`${wood}_chest_boat`] = ['boat', `textures/entity/chest_boat/${wood}`]
+}
+
 function getEntityMesh (entity, scene, version) {
   // A dropped item is its own item's model, and the stack only arrives after the spawn.
   if (entity.itemName) return getItemMesh(entity.itemName, version, () => missingModel(entity))
@@ -21,8 +40,11 @@ function getEntityMesh (entity, scene, version) {
       const textures = {}
       if (entity.skin) textures.default = entity.skin
       if (entity.cape) textures.cape = entity.cape
-      const model = entity.name === 'player' && entity.skinModel === 'slim' ? 'player_slim' : entity.name
-      const e = new Entity('1.16.4', model, scene, textures)
+      let model = entity.name === 'player' && entity.skinModel === 'slim' ? 'player_slim' : entity.name
+      let retexture = null
+      if (MODEL_ALIASES[model]) [model, retexture] = MODEL_ALIASES[model]
+      if (!Entity.has(model)) return missingModel(entity)
+      const e = new Entity(version, model, scene, textures, retexture)
 
       if (entity.username !== undefined) {
         const canvas = createCanvas(500, 100)
@@ -86,14 +108,16 @@ function shade (mesh, sky) {
   mesh.traverse(o => { for (const m of [].concat(o.material || [])) if (m.color && !o.isSprite) m.color.setRGB(r, gb, gb) })
 }
 
+// A living entity with no model: a plain box of its size, so it is seen where it is (set
+// globalThis.viewerShowMissing to colour these magenta when debugging). Other entities with no model
+// (markers, displays, clouds) are not drawn.
+const LIVING = new Set(['mob', 'animal', 'hostile', 'passive', 'water_creature', 'ambient', 'living', 'player'])
 function missingModel (entity) {
-  // no model (mobs newer than the 1.16.4 model set): draw nothing rather than a magenta box, unless debugging
-  if (!globalThis.viewerShowMissing) return new THREE.Group()
+  if (!entity.width || !entity.height || (entity.kind !== undefined && !LIVING.has(entity.kind))) return new THREE.Group()
   const geometry = new THREE.BoxGeometry(entity.width, entity.height, entity.width)
   geometry.translate(0, entity.height / 2, 0)
-  const material = new THREE.MeshBasicMaterial({ color: 0xff00ff })
-  const cube = new THREE.Mesh(geometry, material)
-  return cube
+  const material = new THREE.MeshLambertMaterial({ color: globalThis.viewerShowMissing ? 0xff00ff : 0x9c8f7d })
+  return new THREE.Mesh(geometry, material)
 }
 
 const zombieArmMobs = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin'])

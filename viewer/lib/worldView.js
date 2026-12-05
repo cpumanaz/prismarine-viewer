@@ -79,7 +79,7 @@ function equipmentNames (e) {
 
 // what a viewer needs to draw an entity it has not seen before
 function spawnPacket (bot, e) {
-  return { equipment: equipmentNames(e), light: lightAt(bot, e), id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) }
+  return { kind: e.type, equipment: equipmentNames(e), light: lightAt(bot, e), id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) }
 }
 
 class WorldView extends EventEmitter {
