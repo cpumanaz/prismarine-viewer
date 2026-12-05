@@ -59,6 +59,17 @@ const indexConfig = {
   ]
 }
 
+// The worker bundles minecraft-data for these versions only: all of it is 118 MiB, these few MiB.
+// WORKER_VERSIONS=all keeps everything. 1.16.2 is where models.js takes its tints from.
+const workerVersions = (process.env.WORKER_VERSIONS || '26.1,26.2,26.3').split(',')
+const dataPaths = require('minecraft-data/minecraft-data/data/dataPaths.json').pc
+const workerDataDirs = new Set([...workerVersions, '1.16.2'].flatMap(v => Object.values(dataPaths[v] || {})))
+const keepWorkerData = (request) => {
+  if (workerVersions.includes('all')) return true
+  const dir = request.split('/').slice(-3, -1).join('/') // e.g. pc/26.3
+  return dir.endsWith('/common') || workerDataDirs.has(dir)
+}
+
 const workerConfig = {
   entry: './viewer/lib/worker.js',
   mode: 'production',
@@ -84,7 +95,7 @@ const workerConfig = {
     function (req, cb) {
       if (req.context.includes('minecraft-data') && req.request.endsWith('.json')) {
         const fileName = req.request.split('/').pop().replace('.json', '')
-        if (!allowedWorkerFiles.includes(fileName)) {
+        if (!allowedWorkerFiles.includes(fileName) || !keepWorkerData(req.request)) {
           cb(null, [])
           return
         }
