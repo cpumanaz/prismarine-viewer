@@ -34,6 +34,11 @@ function droppedItemName (registry, entity) {
   }
 }
 
+// what a viewer needs to draw an entity it has not seen before
+function spawnPacket (bot, e) {
+  return { id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) }
+}
+
 class WorldView extends EventEmitter {
   constructor (world, viewDistance, position = new Vec3(0, 0, 0), emitter = null) {
     super()
@@ -65,7 +70,7 @@ class WorldView extends EventEmitter {
       // 'move': botPosition,
       entitySpawn: function (e) {
         if (e === bot.entity) return
-        worldView.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) })
+        worldView.emitter.emit('entity', spawnPacket(bot, e))
       },
       entityUpdate: function (e) {
         const itemName = droppedItemName(bot.registry, e)
@@ -111,8 +116,24 @@ class WorldView extends EventEmitter {
     for (const id in bot.entities) {
       const e = bot.entities[id]
       if (e && e !== bot.entity) {
-        this.emitter.emit('entity', { id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) })
+        this.emitter.emit('entity', spawnPacket(bot, e))
       }
+    }
+  }
+
+  // Everything a viewer joining a view that is already running needs, sent to that viewer alone (emitter):
+  // the version, the chunks this view has loaded, read fresh from the world so later block changes are in
+  // them, and the bot's entities as they are now (dropped items with their stack, players with their skin).
+  // Lets one WorldView serve many viewers, each joining whenever it likes.
+  async sendSnapshot (bot, emitter) {
+    emitter.emit('version', bot.version)
+    for (const key of Object.keys(this.loadedChunks)) {
+      const [x, z] = key.split(',').map(Number)
+      const column = await this.world.getColumnAt(new Vec3(x, 0, z))
+      if (column) emitter.emit('loadChunk', { x, z, chunk: column.toJson() })
+    }
+    for (const e of Object.values(bot.entities)) {
+      if (e && e !== bot.entity) emitter.emit('entity', spawnPacket(bot, e))
     }
   }
 
