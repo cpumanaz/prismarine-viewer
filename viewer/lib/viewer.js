@@ -10,6 +10,8 @@ class Viewer {
   constructor (renderer) {
     this.scene = new THREE.Scene()
     this.scene.background = new THREE.Color('lightblue')
+    // fade into the sky before the edge of the loaded chunks: a horizon, not a cliff
+    this.scene.fog = new THREE.Fog('lightblue', 40, 88)
 
     this.ambientLight = new THREE.AmbientLight(0xcccccc)
     this.scene.add(this.ambientLight)
