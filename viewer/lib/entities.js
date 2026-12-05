@@ -55,6 +55,8 @@ function getEntityMesh (entity, scene, version) {
 }
 
 function missingModel (entity) {
+  // no model (mobs newer than the 1.16.4 model set): draw nothing rather than a magenta box, unless debugging
+  if (!globalThis.viewerShowMissing) return new THREE.Group()
   const geometry = new THREE.BoxGeometry(entity.width, entity.height, entity.width)
   geometry.translate(0, entity.height / 2, 0)
   const material = new THREE.MeshBasicMaterial({ color: 0xff00ff })
