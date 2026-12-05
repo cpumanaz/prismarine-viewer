@@ -7,6 +7,7 @@ const { dispose3 } = require('./dispose')
 const { brightness } = require('./sky')
 
 const HURT_TICKS = 10 // LivingEntity.hurtDuration
+const DEATH_TICKS = 20 // LivingEntity.tickDeath: the body is removed after 20 ticks
 
 const { createCanvas } = require('canvas')
 
@@ -143,12 +144,28 @@ class Entities {
     for (const mesh of Object.values(this.entities)) {
       if (mesh.walk) animateWalk(mesh, ticks)
       if (mesh.item) animateItem(mesh, ticks)
+      if (mesh.deathTicks !== undefined) {
+        // LivingEntityRenderer.setupRotations: the body tips over sideways, sqrt((t - 1) / 20 * 1.6) of 90 degrees
+        mesh.deathTicks += ticks
+        if (mesh.deathTicks > DEATH_TICKS * 3) mesh.pendingRemoval = true // never removed by the server: stop drawing
+        const f = Math.min(1, Math.sqrt(Math.max(0, (mesh.deathTicks - 1) / DEATH_TICKS * 1.6)))
+        mesh.rotation.z = f * Math.PI / 2
+        if (mesh.pendingRemoval && mesh.deathTicks >= DEATH_TICKS) this.remove(mesh.entityId)
+      }
       if (mesh.hurtTicks !== undefined) {
         mesh.hurtTicks += ticks
         if (mesh.hurtTicks >= HURT_TICKS) delete mesh.hurtTicks
       }
       if (sky) shade(mesh, sky)
     }
+  }
+
+  remove (id) {
+    const e = this.entities[id]
+    if (!e) return
+    this.scene.remove(e)
+    dispose3(e)
+    delete this.entities[id]
   }
 
   clear () {
@@ -185,9 +202,14 @@ class Entities {
     const e = this.entities[entity.id]
 
     if (entity.delete) {
-      this.scene.remove(e)
-      dispose3(e)
-      delete this.entities[entity.id]
+      // a dying entity stays until it has tipped over
+      if (e.deathTicks !== undefined && e.deathTicks < DEATH_TICKS) {
+        e.pendingRemoval = true
+        e.entityId = entity.id
+        return
+      }
+      this.remove(entity.id)
+      return
     }
 
     if (entity.light) e.light = entity.light
@@ -199,6 +221,11 @@ class Entities {
       if (entity.hurt) e.walk.speed = 1.5
     }
     if (entity.hurt) e.hurtTicks = 0
+    if (entity.dead && e.deathTicks === undefined) {
+      e.deathTicks = 0
+      e.hurtTicks = 0 // vanilla keeps the red overlay on a dying entity
+      e.rotation.order = 'YXZ' // tip over around its own forward axis, after its yaw
+    }
     if (entity.yaw) {
       const da = (entity.yaw - e.rotation.y) % (Math.PI * 2)
       const dy = 2 * da % (Math.PI * 2) - da

@@ -124,6 +124,9 @@ class WorldView extends EventEmitter {
         if (e === bot.entity) worldView.emitter.emit('self', { hurt: true }) // the camera's hurt tilt
         else worldView.emitter.emit('entity', { id: e.id, hurt: true })
       },
+      entityDead: function (e) {
+        worldView.emitter.emit('entity', { id: e.id, dead: true })
+      },
       entityGone: function (e) {
         worldView.emitter.emit('entity', { id: e.id, delete: true })
       },
