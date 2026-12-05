@@ -52,3 +52,43 @@ describe('getModelVariants air-name matching', () => {
     }
   })
 })
+
+describe('water in a waterlogged cell', () => {
+  const water = { u: 0.5, v: 0, su: 0.1, sv: 0.1 }
+  const states = { ...blocksStates, water: { variants: { '': { model: { textures: { particle: water }, elements: [], ao: true } } } } }
+  // the stairs at the origin (waterlogged or not), water at x = 1, air everywhere else
+  function pool (waterlogged) {
+    return {
+      getLight: () => [0, 15],
+      getBlock (pos) {
+        const at = (x) => pos.x === x && pos.y === 0 && pos.z === 0
+        const name = at(0) ? 'oak_stairs' : at(1) ? 'water' : 'air'
+        const b = fakeBlock(name, new Vec3(pos.x, pos.y, pos.z))
+        b.isCube = false // stairs are no full cube: water beside them shows its face
+        b.transparent = name !== 'oak_stairs'
+        b.metadata = 0
+        if (name === 'oak_stairs') b.getProperties = () => ({ waterlogged })
+        return b
+      }
+    }
+  }
+  // the water quads: the transparent ones, after the block's own, with the water texture's u
+  const waterQuads = (geo) => {
+    const quads = []
+    for (let v = 0; v < geo.uvs.length / 2; v += 4) if (geo.uvs[v * 2] >= 0.5 && geo.uvs[v * 2] <= 0.6) quads.push([geo.normals[v * 3], geo.normals[v * 3 + 1], geo.normals[v * 3 + 2], geo.positions[v * 3] + 8])
+    return quads
+  }
+
+  test('a waterlogged block has water drawn in its cell, with no face against the water beside it', () => {
+    const quads = waterQuads(getSectionGeometry(0, 0, 0, pool(true), states))
+    const inCell = quads.filter(([, , , x]) => x <= 1) // the faces of the stairs' cell (x 0..1)
+    expect(inCell.length).toBeGreaterThan(0)
+    expect(inCell.some(([nx, ny, nz, x]) => nx === 1 && x === 1 && ny === 0 && nz === 0)).toBe(false) // no face between the two waters
+  })
+
+  test('without waterlogged=true the cell is dry, and the water beside it shows its face toward it', () => {
+    const quads = waterQuads(getSectionGeometry(0, 0, 0, pool(false), states))
+    expect(quads.filter(([, , , x]) => x < 1).length).toBe(0)
+    expect(quads.some(([nx]) => nx === -1)).toBe(true)
+  })
+})

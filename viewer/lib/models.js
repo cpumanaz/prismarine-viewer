@@ -106,21 +106,40 @@ const elemFaces = {
   }
 }
 
-function getLiquidRenderHeight (world, block, type) {
-  if (!block || block.type !== type) return 1 / 9
-  if (block.metadata === 0) { // source block
-    const blockAbove = world.getBlock(block.position.offset(0, 1, 0))
-    if (blockAbove && blockAbove.type === type) return 1
-    return 8 / 9
+// Blocks whose cell is always full of water (their fluid state is a water source): drawn with water around them
+const ALWAYS_WATER = new Set(['seagrass', 'tall_seagrass', 'kelp', 'kelp_plant', 'bubble_column'])
+
+// The level of the given fluid in a block's cell, as the fluid's own blockstate counts it (0 a source, 1-7 flowing
+// away from one, 8 and up falling), or -1 when the cell holds none of it. A waterlogged block (waterlogged=true)
+// and the always-wet plants hold a water source.
+function fluidLevel (block, fluid) {
+  if (!block) return -1
+  if (block.name === fluid) return block.metadata
+  if (fluid !== 'water') return -1
+  if (block.holdsWater === undefined) {
+    const waterlogged = block.getProperties().waterlogged
+    block.holdsWater = ALWAYS_WATER.has(block.name) || waterlogged === true || waterlogged === 'true'
   }
-  return ((block.metadata >= 8 ? 8 : 7 - block.metadata) + 1) / 9
+  return block.holdsWater ? 0 : -1
 }
 
-function renderLiquid (world, cursor, texture, type, biome, water, attr) {
+function getLiquidRenderHeight (world, block, fluid) {
+  const level = fluidLevel(block, fluid)
+  if (level < 0) return 1 / 9
+  if (level === 0) { // source block
+    if (fluidLevel(world.getBlock(block.position.offset(0, 1, 0)), fluid) >= 0) return 1
+    return 8 / 9
+  }
+  return ((level >= 8 ? 8 : 7 - level) + 1) / 9
+}
+
+// fluid: 'water' or 'lava' - the fluid in the cell at cursor (a water or lava block, or water in a waterlogged one)
+function renderLiquid (world, cursor, texture, fluid, biome, attr) {
+  const water = fluid === 'water'
   const heights = []
   for (let z = -1; z <= 1; z++) {
     for (let x = -1; x <= 1; x++) {
-      heights.push(getLiquidRenderHeight(world, world.getBlock(cursor.offset(x, 0, z)), type))
+      heights.push(getLiquidRenderHeight(world, world.getBlock(cursor.offset(x, 0, z)), fluid))
     }
   }
   const cornerHeights = [
@@ -136,8 +155,8 @@ function renderLiquid (world, cursor, texture, type, biome, water, attr) {
 
     const neighbor = world.getBlock(cursor.offset(...dir))
     if (!neighbor) continue
-    if (neighbor.type === type) continue
-    if ((neighbor.isCube && !isUp) || neighbor.material === 'plant' || neighbor.getProperties().waterlogged) continue
+    if (fluidLevel(neighbor, fluid) >= 0) continue // no face between two cells of the same fluid
+    if (neighbor.isCube && !isUp) continue
     if (neighbor.position.y < (world.minY ?? 0)) continue
 
     let tint = [1, 1, 1]
@@ -441,10 +460,8 @@ function getSectionGeometry (sx, sy, sz, world, blocksStates) {
         for (const variant of block.variant) {
           if (!variant || !variant.model) continue
 
-          if (block.name === 'water') {
-            renderLiquid(world, cursor, variant.model.textures.particle, block.type, biome, true, attr)
-          } else if (block.name === 'lava') {
-            renderLiquid(world, cursor, variant.model.textures.particle, block.type, biome, false, attr)
+          if (block.name === 'water' || block.name === 'lava') {
+            renderLiquid(world, cursor, variant.model.textures.particle, block.name, biome, attr)
           } else {
             let globalMatrix = null
             let globalShift = null
@@ -465,6 +482,11 @@ function getSectionGeometry (sx, sy, sz, world, blocksStates) {
               renderElement(world, cursor, element, variant.model.ao, attr, globalMatrix, globalShift, block, biome)
             }
           }
+        }
+        // water in the same cell as a waterlogged block (or seagrass, kelp, a bubble column): drawn as the water is
+        if (block.name !== 'water' && fluidLevel(block, 'water') === 0) {
+          const texture = waterTexture(blocksStates)
+          if (texture) renderLiquid(world, cursor, texture, 'water', biome, attr)
         }
       }
     }
@@ -504,6 +526,18 @@ function getSectionGeometry (sx, sy, sz, world, blocksStates) {
   attr.lights = new Float32Array(attr.lights)
 
   return attr
+}
+
+// the texture water is drawn with (its still texture, the model's particle), read once per set of blockstates
+const waterTextures = new WeakMap()
+function waterTexture (blockStates) {
+  if (!waterTextures.has(blockStates)) {
+    const variants = blockStates.water && blockStates.water.variants
+    let variant = variants ? Object.values(variants)[0] : null
+    if (Array.isArray(variant)) variant = variant[0]
+    waterTextures.set(blockStates, (variant && variant.model && variant.model.textures.particle) || null)
+  }
+  return waterTextures.get(blockStates)
 }
 
 function parseProperties (properties) {
