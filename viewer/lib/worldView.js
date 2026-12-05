@@ -69,9 +69,17 @@ function hookSwings (bot) {
   }
 }
 
+// the names of what an entity holds and wears: [main hand, offhand, boots, leggings, chestplate, helmet]
+function equipmentNames (e) {
+  if (!e.equipment) return undefined
+  const names = []
+  for (let i = 0; i < 6; i++) names.push(e.equipment[i] ? e.equipment[i].name : null)
+  return names
+}
+
 // what a viewer needs to draw an entity it has not seen before
 function spawnPacket (bot, e) {
-  return { light: lightAt(bot, e), id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) }
+  return { equipment: equipmentNames(e), light: lightAt(bot, e), id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) }
 }
 
 class WorldView extends EventEmitter {
@@ -127,6 +135,9 @@ class WorldView extends EventEmitter {
       // a swing of the main hand: the animate packet (mineflayer's entitySwingArm) or 26.x's swing_animation
       entitySwingArm: function (e) {
         if (e !== bot.entity) worldView.emitter.emit('entity', { id: e.id, swing: true })
+      },
+      entityEquip: function (e) {
+        if (e !== bot.entity) worldView.emitter.emit('entity', { id: e.id, equipment: equipmentNames(e) })
       },
       entityDead: function (e) {
         worldView.emitter.emit('entity', { id: e.id, dead: true })

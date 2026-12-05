@@ -176,6 +176,34 @@ class Entities {
     }
   }
 
+  // the item in an entity's right hand, on its model's rightItem bone (the hand), as ItemInHandLayer places it
+  setHeld (mesh, name) {
+    name = name || null
+    if (mesh.heldName === name) return
+    mesh.heldName = name
+    if (mesh.held) { mesh.held.parent.remove(mesh.held); if (mesh.held.item && mesh.held.item.dispose) mesh.held.item.dispose() }
+    mesh.held = null
+    if (!name || !this.version) return
+    let bone = null
+    mesh.traverse(o => { if (!bone && o.isBone && o.name.toLowerCase() === 'rightitem') bone = o })
+    if (!bone) mesh.traverse(o => { if (!bone && o.isBone && o.name.toLowerCase() === 'rightarm') bone = o })
+    if (!bone) return
+    const holder = new THREE.Object3D()
+    holder.scale.set(-16, 16, 16) // undo the model's (-1/16, 1/16, 1/16): the item is built in blocks
+    const item = getItemMesh(name, this.version, () => new THREE.Object3D())
+    holder.item = item
+    // as ItemInHandLayer and thirdperson_righthand hold it: the sprite edge-on to the body (in the arm's
+    // y-z plane), pointing up and forward out of the fist
+    const tilt = new THREE.Object3D()
+    tilt.rotation.x = (globalThis.viewerHeldTilt ?? 55) * Math.PI / 180
+    item.rotation.y = Math.PI / 2
+    tilt.position.set(0, -1 / 16, 0)
+    tilt.add(item)
+    holder.add(tilt)
+    bone.add(holder)
+    mesh.held = holder
+  }
+
   remove (id) {
     const e = this.entities[id]
     if (!e) return
@@ -237,6 +265,7 @@ class Entities {
       if (entity.hurt) e.walk.speed = 1.5
     }
     if (entity.hurt) e.hurtTicks = 0
+    if (entity.equipment) this.setHeld(e, entity.equipment[0])
     if (entity.swing && e.walk) e.swing = { ticks: 0, duration: entity.swingTicks || SWING_TICKS }
     if (entity.dead && e.deathTicks === undefined) {
       e.deathTicks = 0
