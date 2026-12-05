@@ -6,6 +6,14 @@ for (const key of Object.keys(tints)) {
   tints[key] = prepareTints(tints[key])
 }
 
+// fixed colours for stand-in blocks (aliases.js) whose own tint the data does not know: poplar's autumn leaves,
+// drawn with the grey birch_leaves texture
+const EXTRA_TINTS = {
+  red_poplar_leaves: tintToGl(0xB8432F),
+  orange_poplar_leaves: tintToGl(0xD9822B),
+  yellow_poplar_leaves: tintToGl(0xD8B436)
+}
+
 function prepareTints (tints) {
   const map = new Map()
   const defaultValue = tintToGl(tints.default)
@@ -264,6 +272,8 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
       if (eFace.tintindex === 0) {
         if (block.name === 'redstone_wire') {
           tint = tints.redstone[`${block.getProperties().power}`]
+        } else if (EXTRA_TINTS[block.name]) {
+          tint = EXTRA_TINTS[block.name]
         } else if (block.name === 'birch_leaves' ||
           block.name === 'spruce_leaves' ||
           block.name === 'lily_pad') {

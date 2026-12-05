@@ -1,6 +1,7 @@
 const path = require('path')
 const { makeTextureAtlas } = require('./lib/atlas')
 const { prepareBlocksStates } = require('./lib/modelsBuilder')
+const { applyAliases } = require('./lib/aliases')
 const mcAssets = require('minecraft-assets')
 const Chunks = require('prismarine-chunk')
 const fs = require('fs-extra')
@@ -31,6 +32,8 @@ fs.mkdirSync(blockStatesPath, { recursive: true })
 
 for (const version of supportedVersions) {
   const assets = mcAssets(version)
+  // the newest asset set also serves newer servers (getVersion): give it stand-ins for their new blocks
+  if (version === supportedVersions[supportedVersions.length - 1]) console.log(`${version}: ${applyAliases(assets).length} stand-in blocks`)
   const atlas = makeTextureAtlas(assets)
   const out = fs.createWriteStream(path.resolve(texturesPath, version + '.png'))
   const stream = atlas.canvas.pngStream()
