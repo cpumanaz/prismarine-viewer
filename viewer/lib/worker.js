@@ -49,6 +49,12 @@ self.onmessage = ({ data }) => {
     setSectionDirty(loc, data.value)
   } else if (data.type === 'chunk') {
     world.addColumn(data.x, data.z, data.chunk)
+  } else if (data.type === 'raycast') {
+    // how far each ray gets before the solid blocks (the outside cameras keep out of them)
+    const distances = world ? data.rays.map(({ origin, dir }) => world.raycastDistance(origin, dir, data.maxDist)) : null
+    postMessage({ type: 'raycast', id: data.id, distances })
+  } else if (data.type === 'light') {
+    world.setColumnLight(data.x, data.z, data.sections)
   } else if (data.type === 'unloadChunk') {
     world.removeColumn(data.x, data.z)
   } else if (data.type === 'blockUpdate') {

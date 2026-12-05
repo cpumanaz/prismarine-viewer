@@ -77,9 +77,65 @@ function equipmentNames (e) {
   return names
 }
 
+// vanilla's Pose, in the order the entity_metadata 'pose' value counts it
+const POSES = ['standing', 'fall_flying', 'sleeping', 'swimming', 'spin_attack', 'crouching', 'long_jumping', 'dying', 'croaking',
+  'using_tongue', 'sitting', 'roaring', 'sniffing', 'emerging', 'digging', 'sliding', 'shooting', 'inhaling']
+const ALWAYS_WATER = new Set(['water', 'bubble_column', 'seagrass', 'tall_seagrass', 'kelp', 'kelp_plant'])
+
+// an entity's metadata value by its 26.x key name (registry metadataKeys), else at the index it has on every entity
+function metadataValue (registry, e, key, index) {
+  if (!e.metadata) return undefined
+  const keys = registry && registry.entitiesByName && registry.entitiesByName[e.name] && registry.entitiesByName[e.name].metadataKeys
+  return e.metadata[keys && keys.includes(key) ? keys.indexOf(key) : index]
+}
+
+function holdsWater (block) {
+  if (!block) return false
+  if (ALWAYS_WATER.has(block.name)) return true
+  const p = block.getProperties ? block.getProperties() : {}
+  return p.waterlogged === true || p.waterlogged === 'true'
+}
+
+// What an entity's model is posed by: its pose (the 'pose' metadata: swimming, crouching, sleeping ...), whether it is
+// in water (its feet, or its middle), and for a sleeper the way its bed lies (the yaw from its pillow to its feet).
+function poseState (bot, e) {
+  const raw = metadataValue(bot.registry, e, 'pose', 6)
+  const pose = typeof raw === 'number' ? (POSES[raw] || 'standing') : (typeof raw === 'string' ? raw.toLowerCase() : 'standing')
+  let water = false
+  try {
+    water = holdsWater(bot.blockAt(e.position.offset(0, 0.1, 0))) || holdsWater(bot.blockAt(e.position.offset(0, (e.height || 0) / 2, 0)))
+  } catch {}
+  const state = { pose, water }
+  if (pose === 'sleeping') {
+    // the bed's facing points from its foot to its head (the pillow): the sleeper's feet lie the other way
+    const at = metadataValue(bot.registry, e, 'sleeping_pos', 14)
+    let facing = null
+    try { if (at && at.x !== undefined) facing = bot.blockAt(new Vec3(at.x, at.y, at.z)).getProperties().facing } catch {}
+    const foot = { north: [0, 1], south: [0, -1], west: [1, 0], east: [-1, 0] }[facing]
+    state.bedYaw = foot ? Math.atan2(-foot[0], -foot[1]) : e.yaw
+  }
+  return state
+}
+
+// A light section's fingerprint (FNV-1a over its packed nibbles; 0 for a section with no data): what a viewer was
+// sent, kept per column, so only the sections whose light has changed since go out again.
+function sectionHash (bitArray) {
+  if (!bitArray || !bitArray.data) return 0
+  const d = bitArray.data
+  let h = 2166136261
+  for (let i = 0; i < d.length; i++) h = Math.imul(h ^ d[i], 16777619)
+  return (h >>> 0) || 1
+}
+function lightHashes (column) {
+  if (!column || !column.skyLightSections || !column.blockLightSections) return null
+  return { sky: column.skyLightSections.map(sectionHash), block: column.blockLightSections.map(sectionHash) }
+}
+
+const samePose = (a, b) => !!a && !!b && a.pose === b.pose && a.water === b.water && a.bedYaw === b.bedYaw
+
 // what a viewer needs to draw an entity it has not seen before
 function spawnPacket (bot, e) {
-  return { kind: e.type, equipment: equipmentNames(e), light: lightAt(bot, e), id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) }
+  return { ...poseState(bot, e), kind: e.type, equipment: equipmentNames(e), light: lightAt(bot, e), id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) }
 }
 
 class WorldView extends EventEmitter {
@@ -96,6 +152,10 @@ class WorldView extends EventEmitter {
     this.worldGeneration = 0
     this.lastPos = new Vec3(0, 0, 0).update(position)
     this.emitter = emitter || this
+    this.poses = new Map() // entity id -> the poseState viewers were last sent
+    this.lightPending = new Map() // column key -> light section indices to look at (null: all of them)
+    this.lightTimer = null
+    this.lightSent = {} // column key -> the light viewers were sent ({ sky, block } section hashes)
 
     this.listeners = {}
     this.emitter.on('mouseClick', async (click) => {
@@ -109,18 +169,24 @@ class WorldView extends EventEmitter {
 
   listenToBot (bot) {
     const worldView = this
+    this.bot = bot
     this.listeners[bot.username] = {
       // 'move': botPosition,
       entitySpawn: function (e) {
         if (e === bot.entity) return
-        worldView.emitter.emit('entity', spawnPacket(bot, e))
+        const packet = spawnPacket(bot, e)
+        worldView.poses.set(e.id, { pose: packet.pose, water: packet.water, bedYaw: packet.bedYaw })
+        worldView.emitter.emit('entity', packet)
       },
       entityUpdate: function (e) {
         const itemName = droppedItemName(bot.registry, e)
         if (itemName !== undefined) worldView.emitter.emit('entity', { id: e.id, pos: e.position, itemName })
+        const pose = e !== bot.entity && worldView.poseChange(bot, e)
+        if (pose) worldView.emitter.emit('entity', { id: e.id, ...pose })
       },
       entityMoved: function (e) {
-        worldView.emitter.emit('entity', { id: e.id, pos: e.position, pitch: e.pitch, yaw: e.yaw, light: lightAt(bot, e) })
+        const pose = worldView.poseChange(bot, e) // in or out of the water
+        worldView.emitter.emit('entity', { id: e.id, pos: e.position, pitch: e.pitch, yaw: e.yaw, light: lightAt(bot, e), ...(pose || {}) })
       },
       entityAttach: function (e) {
         worldView.emitter.emit('entity', { id: e.id, riding: true })
@@ -170,9 +236,12 @@ class WorldView extends EventEmitter {
         worldView.emitter.emit('entity', { id: e.id, dead: true })
       },
       entityGone: function (e) {
+        worldView.poses.delete(e.id)
         worldView.emitter.emit('entity', { id: e.id, delete: true })
       },
       chunkColumnLoad: function (pos) {
+        // light from a column that just loaded crosses into its neighbours (mineflayer relights the borders)
+        for (const [dx, dz] of [[-16, 0], [16, 0], [0, -16], [0, 16]]) worldView.queueLight(pos.x + dx, pos.z + dz, null)
         worldView.loadChunk(pos)
       },
       chunkColumnUnload: function (pos) {
@@ -205,6 +274,7 @@ class WorldView extends EventEmitter {
         worldView.emitter.emit('time', timePacket(bot))
       },
       blockUpdate: function (oldBlock, newBlock) {
+        worldView.queueLightAround(oldBlock.position)
         const stateId = newBlock.stateId ? newBlock.stateId : ((newBlock.type << 4) | newBlock.metadata)
         worldView.emitter.emit('blockUpdate', { pos: oldBlock.position, stateId })
       }
@@ -218,6 +288,13 @@ class WorldView extends EventEmitter {
       this.emitter.emit('entity', { id: packet.entityId, swing: true, swingTicks: packet.duration > 0 ? packet.duration : undefined })
     }
     bot._client.on('swing_animation', this.swingPacket)
+    // Light that changes after a column was sent: the server lights a chunk before sending it, and after that
+    // a block change is relit by the client (mineflayer's light engine - Paper sends no update_light for it; a
+    // vanilla server's update_light lands in bot.world through mineflayer's own listener). Each viewer holds its
+    // own copy of the column, so the light sections that changed go to the viewers too, gathered for a moment -
+    // or a cliff face dug open to the sky keeps the dark of the stone that was there, and a torch lights nothing.
+    this.lightPacket = (packet) => this.queueLight(packet.chunkX * 16, packet.chunkZ * 16, null)
+    bot._client.on('update_light', this.lightPacket)
     this.emitter.emit('time', timePacket(bot))
     hookSwings(bot)
     this.emitter.emit('self', selfPacket(bot))
@@ -225,7 +302,9 @@ class WorldView extends EventEmitter {
     for (const id in bot.entities) {
       const e = bot.entities[id]
       if (e && e !== bot.entity) {
-        this.emitter.emit('entity', spawnPacket(bot, e))
+        const packet = spawnPacket(bot, e)
+        this.poses.set(e.id, { pose: packet.pose, water: packet.water, bedYaw: packet.bedYaw })
+        this.emitter.emit('entity', packet)
       }
     }
   }
@@ -248,8 +327,79 @@ class WorldView extends EventEmitter {
     }
   }
 
+  // an entity's poseState if it is not the one viewers were last sent, else null
+  poseChange (bot, e) {
+    const state = poseState(bot, e)
+    if (samePose(this.poses.get(e.id), state)) return null
+    this.poses.set(e.id, state)
+    return state
+  }
+
+  // look again at the light of a column viewers hold (indices: its light sections to look at, null for all)
+  queueLight (x, z, indices) {
+    const key = `${x},${z}`
+    if (!this.lightSent[key] || !this.bot) return
+    const had = this.lightPending.get(key)
+    if (indices === null || had === null) this.lightPending.set(key, null)
+    else {
+      const set = had || new Set()
+      for (const i of indices) set.add(i)
+      this.lightPending.set(key, set)
+    }
+    if (!this.lightTimer) this.lightTimer = setTimeout(() => this.flushLight(), 50)
+  }
+
+  // a block changed at pos: its light can change up to 15 blocks away
+  queueLightAround (pos) {
+    for (let x = Math.floor((pos.x - 15) / 16); x <= Math.floor((pos.x + 15) / 16); x++) {
+      for (let z = Math.floor((pos.z - 15) / 16); z <= Math.floor((pos.z + 15) / 16); z++) {
+        const key = `${x * 16},${z * 16}`
+        const sent = this.lightSent[key]
+        if (!sent) continue
+        const column = this.bot.world.getColumn(x, z)
+        const minY = column && column.minY !== undefined ? column.minY : 0
+        const indices = []
+        for (let i = Math.floor((pos.y - 15 - minY) / 16) + 1; i <= Math.floor((pos.y + 15 - minY) / 16) + 1; i++) if (i >= 0 && i < sent.sky.length) indices.push(i)
+        this.queueLight(x * 16, z * 16, indices)
+      }
+    }
+  }
+
+  // send the light sections that changed, from the bot's world as it is now: { x, z, sections: [{ i, sky, block }] }
+  flushLight () {
+    this.lightTimer = null
+    const pending = this.lightPending
+    this.lightPending = new Map()
+    if (!this.bot) return
+    for (const [key, set] of pending) {
+      const sent = this.lightSent[key]
+      if (!sent) continue
+      const [x, z] = key.split(',').map(Number)
+      const column = this.bot.world.getColumn(x / 16, z / 16)
+      const now = lightHashes(column)
+      if (!now) continue
+      const sections = []
+      for (const i of set === null ? now.sky.keys() : set) {
+        if (i >= now.sky.length || (now.sky[i] === sent.sky[i] && now.block[i] === sent.block[i])) continue
+        sent.sky[i] = now.sky[i]
+        sent.block[i] = now.block[i]
+        sections.push({
+          i,
+          sky: column.skyLightSections[i] ? column.skyLightSections[i].toJson() : null,
+          block: column.blockLightSections[i] ? column.blockLightSections[i].toJson() : null
+        })
+      }
+      if (sections.length) this.emitter.emit('lightUpdate', { x, z, sections })
+    }
+  }
+
   removeListenersFromBot (bot) {
     if (this.swingPacket) bot._client.removeListener('swing_animation', this.swingPacket)
+    if (this.lightPacket) bot._client.removeListener('update_light', this.lightPacket)
+    clearTimeout(this.lightTimer)
+    this.lightTimer = null
+    this.lightPending.clear()
+    this.bot = null
     for (const [evt, listener] of Object.entries(this.listeners[bot.username])) {
       bot.removeListener(evt, listener)
     }
@@ -297,6 +447,8 @@ class WorldView extends EventEmitter {
         const chunk = column.toJson()
         this.emitter.emit('loadChunk', { x: pos.x, z: pos.z, chunk })
         this.loadedChunks[key] = true
+        const hashes = lightHashes(column)
+        if (hashes) this.lightSent[key] = hashes
       }
     }
   }
@@ -305,6 +457,7 @@ class WorldView extends EventEmitter {
     this.emitter.emit('unloadChunk', { x: pos.x, z: pos.z })
     delete this.loadedChunks[`${pos.x},${pos.z}`]
     delete this.pendingLoads[`${pos.x},${pos.z}`]
+    delete this.lightSent[`${pos.x},${pos.z}`]
   }
 
   async updatePosition (pos, force = false) {
@@ -335,4 +488,6 @@ class WorldView extends EventEmitter {
   }
 }
 
-module.exports = { WorldView, lightAt, timePacket }
+WorldView.poseState = poseState // the page draws the bot's own body from it (the stream never sends that entity)
+
+module.exports = { WorldView, lightAt, timePacket, poseState }

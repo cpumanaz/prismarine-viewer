@@ -85,6 +85,11 @@ class Viewer {
     this.world.setBlockStateId(pos, stateId)
   }
 
+  // light sections that changed in a loaded column (worldView's lightUpdate)
+  setColumnLight (x, z, sections) {
+    this.world.setColumnLight(x, z, sections)
+  }
+
   updateEntity (e) {
     this.entities.update(e)
   }
@@ -152,6 +157,10 @@ class Viewer {
 
     emitter.on('loadChunk', ({ x, z, chunk }) => {
       this.addColumn(x, z, chunk)
+    })
+
+    emitter.on('lightUpdate', ({ x, z, sections }) => {
+      this.setColumnLight(x, z, sections)
     })
 
     emitter.on('unloadChunk', ({ x, z }) => {

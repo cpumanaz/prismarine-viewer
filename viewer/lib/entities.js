@@ -45,6 +45,7 @@ function getEntityMesh (entity, scene, version) {
       if (MODEL_ALIASES[model]) [model, retexture] = MODEL_ALIASES[model]
       if (!Entity.has(model)) return missingModel(entity)
       const e = new Entity(version, model, scene, textures, retexture)
+      const poser = makePoser(e.mesh)
 
       if (entity.username !== undefined) {
         const canvas = createCanvas(500, 100)
@@ -70,7 +71,9 @@ function getEntityMesh (entity, scene, version) {
       for (const name of ['leftArm', 'rightArm', 'leftLeg', 'rightLeg']) limbs[name] = e.mesh.getObjectByName(name)
       if (Object.values(limbs).every(Boolean)) {
         e.mesh.walk = { limbs, lastPos: null, speed: 0, pos: 0, age: 0, riding: false, zombieArms: zombieArmMobs.has(entity.name) }
+        for (const limb of Object.values(limbs)) limb.rotation.order = 'ZYX' // as ModelPart turns: z, then y, then x
       }
+      e.mesh.pose = { name: 'standing', water: false, pitch: 0, bedYaw: null, swim: 0, fly: 0, spin: 0, tread: 0, poser, ...humanoidBones(e.mesh) }
 
       return e.mesh
     } catch (err) {
@@ -120,6 +123,155 @@ function missingModel (entity) {
   return new THREE.Mesh(geometry, material)
 }
 
+// The model's parts go in one group (the poser) under the entity's mesh, so a pose can turn the whole body about the
+// feet (swimming, flying, sleeping) under the mesh's own yaw, and leave the name above it upright.
+function makePoser (mesh) {
+  const poser = new THREE.Object3D()
+  poser.name = 'poser'
+  for (const child of [...mesh.children]) poser.add(child)
+  mesh.add(poser)
+  return poser
+}
+
+// A humanoid's head, body, arms and legs, as vanilla's HumanoidModel has them: each its own part, none hung from the
+// body (the geometry hangs them from it). Moved off the body where they hang from it, at the same place, so the body
+// can lean (crouching) without tipping the head and limbs with it. Their rest positions are kept for the pose.
+function humanoidBones (mesh) {
+  const find = (name) => { let found = null; mesh.traverse(o => { if (!found && o.isBone && o.name.toLowerCase() === name.toLowerCase()) found = o }); return found }
+  const parts = { body: find('body'), head: find('head'), leftArm: find('leftArm'), rightArm: find('rightArm'), leftLeg: find('leftLeg'), rightLeg: find('rightLeg') }
+  if (!Object.values(parts).every(Boolean)) return {} // not a humanoid: only the whole body is posed
+  const { body } = parts
+  const unturned = Object.values(parts).every(o => o.rotation.x === 0 && o.rotation.y === 0 && o.rotation.z === 0)
+  if (!unturned) return {}
+  if (body.parent) {
+    for (const part of Object.values(parts)) {
+      if (part && part !== body && part.parent === body) {
+        part.position.add(body.position)
+        body.parent.add(part)
+      }
+    }
+  }
+  const rest = {}
+  for (const [name, part] of Object.entries(parts)) rest[name] = part.position.clone()
+  return { bones: parts, rest }
+}
+
+const wrapRad = (a) => Math.atan2(Math.sin(a), Math.cos(a))
+const lerp = (t, a, b) => a + (b - a) * t
+const rotlerp = (t, a, b) => a + wrapRad(b - a) * t
+const approach = (v, target, step) => v < target ? Math.min(target, v + step) : Math.max(target, v - step)
+const quadraticArm = (f) => -65 * f + f * f // HumanoidModel.quadraticArmUpdate
+
+// The pose (the entity's 'pose' metadata, from the server), as vanilla's HumanoidModel.setupAnim and
+// LivingEntityRenderer.setupRotations draw it, after the walk has set the limbs:
+//   swimming - the body turned flat about the feet (head down the way it looks while in water), the arms in the crawl's
+//              stroke (limbSwing % 26), the legs kicking, the head raised to look ahead; eased in and out (swimAmount)
+//   crouching - the body leant forward and lowered, the arms forward, the legs back, the whole a little lower
+//   sleeping - flat on its back, head on the pillow and feet down the bed (bedYaw)
+//   fall_flying / spin_attack - flat along the way it looks (a spin attack spinning about that line)
+//   in water, not swimming - treading water: slow alternate kicks and the arms paddling out at the sides
+// Model rotations are y-down in vanilla: x and z angles are negated here (y kept), as in animateWalk.
+function animatePose (mesh, ticks) {
+  const p = mesh.pose
+  const w = mesh.walk
+  const name = p.name
+  p.swim = approach(p.swim, name === 'swimming' ? 1 : 0, 0.09 * ticks) // Player.updateSwimAmount
+  p.fly = approach(p.fly, name === 'fall_flying' ? 1 : 0, 0.1 * ticks)
+  p.spin = name === 'spin_attack' ? p.spin + ticks : 0
+  const down = -p.pitch // vanilla's xRot, in radians: positive looking down
+  const poser = p.poser
+
+  // the whole body
+  poser.rotation.set(0, 0, 0, 'XYZ')
+  poser.position.set(0, 0, 0)
+  if (name === 'sleeping') {
+    if (p.bedYaw !== null && p.bedYaw !== undefined) mesh.rotation.y = p.bedYaw
+    poser.rotation.x = Math.PI / 2 // on its back, the head towards the pillow (behind the feet)
+    poser.position.set(0, 0, -(1.62 - 0.1)) // the feet down the bed: the head where the sleeper is (its eye height, less 0.1)
+  } else if (name === 'spin_attack') {
+    poser.rotation.set(-Math.PI / 2 - down, p.spin * -75 * Math.PI / 180, 0, 'XYZ')
+  } else if (p.fly > 0) {
+    poser.rotation.x = p.fly * p.fly * (-Math.PI / 2 - down)
+  } else if (p.swim > 0) {
+    const angle = p.swim * (p.water ? -Math.PI / 2 - down : -Math.PI / 2)
+    poser.rotation.x = angle
+    // translate(0, -1, 0.3) in the turned frame: the swimmer's middle where its 0.6-high box is
+    poser.position.set(0, -1 * Math.cos(angle) - 0.3 * Math.sin(angle), -1 * Math.sin(angle) + 0.3 * Math.cos(angle)).multiplyScalar(p.swim)
+  } else if (name === 'crouching' && p.bones) {
+    poser.position.y = -0.125
+  }
+
+  if (!p.bones) return
+  const { head, body, leftArm, rightArm, leftLeg, rightLeg } = p.bones
+  const rest = p.rest
+  for (const k of Object.keys(rest)) p.bones[k].position.copy(rest[k])
+  head.rotation.set(0, 0, 0)
+  body.rotation.set(0, 0, 0)
+  if (!w) return
+
+  // the limbs as vanilla has them (y-down), from what the walk set
+  const java = (o) => ({ x: -o.rotation.x, y: o.rotation.y, z: -o.rotation.z })
+  const la = java(leftArm); const ra = java(rightArm); const ll = java(leftLeg); const rl = java(rightLeg)
+  let headX = 0
+
+  if (name === 'sleeping') {
+    la.x = ra.x = ll.x = rl.x = 0
+    la.y = ra.y = ll.y = rl.y = 0
+    la.z = ra.z = ll.z = rl.z = 0
+  }
+  if (name === 'crouching') {
+    body.rotation.x = -0.5
+    body.position.y -= 3.2
+    head.position.y -= 4.2
+    leftArm.position.y -= 3.2
+    rightArm.position.y -= 3.2
+    la.x += 0.4
+    ra.x += 0.4
+    leftLeg.position.z += 4
+    rightLeg.position.z += 4
+  }
+  if (p.water && p.swim < 1 && name !== 'sleeping' && !w.riding) {
+    // treading water: a slow kick and paddle, whether it moves or not
+    const t = 1 - p.swim
+    p.tread += ticks * 0.18
+    ll.x += Math.sin(p.tread) * 0.35 * t
+    rl.x -= Math.sin(p.tread) * 0.35 * t
+    la.z += (0.35 + Math.sin(p.tread * 2) * 0.15) * t
+    ra.z -= (0.35 + Math.sin(p.tread * 2) * 0.15) * t
+  }
+  if (p.swim > 0) {
+    const s = p.swim
+    const f = w.pos % 26
+    const armR = mesh.swing ? 0 : s // the stroke stops for a swing of the right arm
+    let tx, ty, tlz, trz
+    if (f < 14) {
+      tx = 0; ty = Math.PI
+      tlz = Math.PI + 1.8707964 * quadraticArm(f) / quadraticArm(14)
+      trz = Math.PI - 1.8707964 * quadraticArm(f) / quadraticArm(14)
+    } else if (f < 22) {
+      const g = (f - 14) / 8
+      tx = Math.PI / 2 * g; ty = Math.PI
+      tlz = 5.012389 - 1.8707964 * g
+      trz = 1.2707963 + 1.8707964 * g
+    } else {
+      const g = (f - 22) / 4
+      tx = Math.PI / 2 - Math.PI / 2 * g; ty = Math.PI
+      tlz = Math.PI; trz = Math.PI
+    }
+    la.x = rotlerp(s, la.x, tx); la.y = rotlerp(s, la.y, ty); la.z = rotlerp(s, la.z, tlz)
+    ra.x = lerp(armR, ra.x, tx); ra.y = lerp(armR, ra.y, ty); ra.z = lerp(armR, ra.z, trz)
+    ll.x = lerp(s, ll.x, 0.3 * Math.cos(w.pos * 0.33333334 + Math.PI))
+    rl.x = lerp(s, rl.x, 0.3 * Math.cos(w.pos * 0.33333334))
+    headX = rotlerp(s, headX, -Math.PI / 4)
+  }
+  if (p.fly > 0 || name === 'spin_attack') {
+    ll.x = rl.x = 0
+    la.x = ra.x = 0
+  }
+  head.rotation.x = -headX
+  for (const [o, r] of [[leftArm, la], [rightArm, ra], [leftLeg, ll], [rightLeg, rl]]) o.rotation.set(-r.x, r.y, -r.z, 'ZYX')
+}
+
 const zombieArmMobs = new Set(['zombie', 'husk', 'drowned', 'zombie_villager', 'zombified_piglin'])
 
 // Vanilla rotations are in a y-down model space; this model is y-up, so x and z angles are negated
@@ -134,7 +286,9 @@ function animateWalk (mesh, ticks) {
     w.speed = 0
     w.pos = 0
   } else {
-    const moved = Math.hypot(mesh.position.x - lastPos.x, mesh.position.z - lastPos.z)
+    // a swimmer's limbs follow its whole movement, up and down too
+    const dy = mesh.pose && mesh.pose.swim > 0 ? mesh.position.y - lastPos.y : 0
+    const moved = Math.hypot(mesh.position.x - lastPos.x, dy, mesh.position.z - lastPos.z)
     const target = Math.min(1, moved / ticks * 4)
     w.speed += (target - w.speed) * (1 - Math.pow(0.6, ticks))
     w.pos += w.speed * ticks
@@ -143,10 +297,10 @@ function animateWalk (mesh, ticks) {
   const { leftArm, rightArm, leftLeg, rightLeg } = w.limbs
   const { speed, pos } = w
   const t = pos * 0.6662
-  leftArm.rotation.set(-Math.cos(t) * speed, 0, 0)
-  rightArm.rotation.set(-Math.cos(t + Math.PI) * speed, 0, 0)
-  leftLeg.rotation.set(-Math.cos(t + Math.PI) * 1.4 * speed, -0.005, 0.005)
-  rightLeg.rotation.set(-Math.cos(t) * 1.4 * speed, 0.005, -0.005)
+  leftArm.rotation.set(-Math.cos(t) * speed, 0, 0, 'ZYX')
+  rightArm.rotation.set(-Math.cos(t + Math.PI) * speed, 0, 0, 'ZYX')
+  leftLeg.rotation.set(-Math.cos(t + Math.PI) * 1.4 * speed, -0.005, 0.005, 'ZYX')
+  rightLeg.rotation.set(-Math.cos(t) * 1.4 * speed, 0.005, -0.005, 'ZYX')
   if (w.riding) {
     leftArm.rotation.x += Math.PI / 5
     rightArm.rotation.x += Math.PI / 5
@@ -182,6 +336,7 @@ class Entities {
     if (ticks === 0) return
     for (const mesh of Object.values(this.entities)) {
       if (mesh.walk) animateWalk(mesh, ticks)
+      if (mesh.pose) animatePose(mesh, ticks)
       if (mesh.swing) animateSwing(mesh, ticks)
       if (mesh.item) animateItem(mesh, ticks)
       if (mesh.deathTicks !== undefined) {
@@ -281,6 +436,12 @@ class Entities {
     }
 
     if (entity.light) e.light = entity.light
+    if (e.pose) {
+      if (typeof entity.pose === 'string') e.pose.name = entity.pose
+      if (entity.water !== undefined) e.pose.water = !!entity.water
+      if (typeof entity.pitch === 'number') e.pose.pitch = entity.pitch
+      if (entity.bedYaw !== undefined) e.pose.bedYaw = entity.bedYaw
+    }
     if (entity.pos) {
       new TWEEN.Tween(e.position).to({ x: entity.pos.x, y: entity.pos.y, z: entity.pos.z }, 50).start()
     }

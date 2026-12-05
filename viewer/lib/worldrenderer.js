@@ -56,6 +56,8 @@ class WorldRenderer {
     }
 
     this.workers = []
+    this.raycasts = new Map() // id -> resolve, for rays the first worker answers
+    this.nextRaycast = 0
     for (let i = 0; i < numWorkers; i++) {
       // Node environement needs an absolute path, but browser needs the url of the file
       let src = __dirname
@@ -90,6 +92,10 @@ class WorldRenderer {
           mesh.position.set(data.geometry.sx, data.geometry.sy, data.geometry.sz)
           this.sectionMeshs[data.key] = mesh
           this.scene.add(mesh)
+        } else if (data.type === 'raycast') {
+          const done = this.raycasts.get(data.id)
+          this.raycasts.delete(data.id)
+          if (done) done(data.distances)
         } else if (data.type === 'sectionFinished') {
           this.sectionsOutstanding.delete(data.key)
           this.renderUpdateEmitter.emit('update')
@@ -193,6 +199,42 @@ class WorldRenderer {
         this.setSectionDirty(loc.offset(0, 0, -16))
         this.setSectionDirty(loc.offset(0, 0, 16))
       }
+    })
+  }
+
+  // light that changed in a loaded column: the workers take the new sections, and every section whose faces can
+  // look into them (the section, the ones above and below, and the four beside it) is meshed again
+  setColumnLight (x, z, sections) {
+    if (!this.loadedChunks[`${x},${z}`]) return
+    for (const worker of this.workers) {
+      worker.postMessage({ type: 'light', x, z, sections })
+    }
+    this.whenBoundsReady(() => {
+      const dirty = new Set()
+      for (const { i } of sections) {
+        const y = this.minY + (i - 1) * 16
+        for (const [dx, dy, dz] of [[0, 0, 0], [0, -16, 0], [0, 16, 0], [-16, 0, 0], [16, 0, 0], [0, 0, -16], [0, 0, 16]]) {
+          const sy = y + dy
+          if (sy < this.minY || sy >= this.minY + this.worldHeight) continue
+          dirty.add(`${x + dx},${sy},${z + dz}`)
+        }
+      }
+      for (const key of dirty) {
+        const [sx, sy, sz] = key.split(',').map(Number)
+        if (this.loadedChunks[`${sx},${sz}`]) this.setSectionDirty(new Vec3(sx, sy, sz))
+      }
+    })
+  }
+
+  // How far each ray ({ origin, dir }, dir a unit vector) gets before a solid block in the world the workers hold,
+  // up to maxDist: a promise of the distances (null before a world is loaded). The first worker answers, between
+  // the sections it meshes.
+  raycast (rays, maxDist) {
+    if (!this.workers.length) return Promise.resolve(null)
+    const id = ++this.nextRaycast
+    return new Promise(resolve => {
+      this.raycasts.set(id, resolve)
+      this.workers[0].postMessage({ type: 'raycast', id, rays, maxDist })
     })
   }
 
