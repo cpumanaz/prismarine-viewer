@@ -2,6 +2,7 @@ const path = require('path')
 const { makeTextureAtlas } = require('./lib/atlas')
 const { prepareBlocksStates } = require('./lib/modelsBuilder')
 const { applyAliases } = require('./lib/aliases')
+const { writeEntityTextureMap } = require('./lib/entity/textureMap')
 const mcAssets = require('minecraft-assets')
 const Chunks = require('prismarine-chunk')
 const fs = require('fs-extra')
@@ -44,4 +45,5 @@ for (const version of supportedVersions) {
   fs.writeFileSync(path.resolve(blockStatesPath, version + '.json'), blocksStates)
 
   fs.copySync(assets.directory, path.resolve(texturesPath, version), { overwrite: true })
+  writeEntityTextureMap(path.resolve(texturesPath, version)) // where entities.json's textures are in this set
 }

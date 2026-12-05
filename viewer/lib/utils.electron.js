@@ -3,13 +3,13 @@ const THREE = require('three')
 const path = require('path')
 
 const textureCache = {}
-function loadTexture (texture, cb) {
+function loadTexture (texture, cb, onError) {
   if (textureCache[texture]) return cb(textureCache[texture])
   const url = /^https?:\/\//.test(texture) ? texture : path.resolve(__dirname, '../../public/' + texture)
   new THREE.TextureLoader().load(url, loaded => {
     textureCache[texture] = loaded
     cb(loaded)
-  }, undefined, () => {})
+  }, undefined, () => { if (onError) onError() })
 }
 
 const pixelCache = {}
@@ -27,8 +27,13 @@ function loadPixels (texture, cb) {
   pixelCache[texture].then(cb)
 }
 
-function loadJSON (json, cb) {
-  cb(require(path.resolve(__dirname, '../../public/' + json)))
+function loadJSON (json, cb, options = {}) {
+  let data
+  try { data = require(path.resolve(__dirname, '../../public/' + json)) } catch (err) {
+    if (options.onError) return options.onError()
+    throw err
+  }
+  cb(data)
 }
 
 module.exports = { loadTexture, loadPixels, loadJSON }

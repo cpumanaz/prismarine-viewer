@@ -13,6 +13,7 @@ const path = require('path')
 const zlib = require('zlib')
 const { makeTextureAtlas } = require('./lib/atlas')
 const { prepareBlocksStates } = require('./lib/modelsBuilder')
+const { writeEntityTextureMap } = require('./lib/entity/textureMap')
 
 const MANIFEST = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
 const ROOT = path.resolve(__dirname, '..')
@@ -135,6 +136,7 @@ async function main () {
   fs.writeFileSync(path.join(pub, 'blocksStates', version + '.json'), JSON.stringify(prepareBlocksStates(assets, atlas)))
   fs.rmSync(path.join(pub, 'textures', version), { recursive: true, force: true })
   fs.cpSync(texDir, path.join(pub, 'textures', version), { recursive: true })
+  writeEntityTextureMap(path.join(pub, 'textures', version)) // where entities.json's textures are in this set
 
   const itemsTextures = mcData.itemsArray.map(item => {
     const file = `assets/minecraft/items/${item.name}.json`

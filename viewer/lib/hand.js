@@ -59,6 +59,7 @@ class Hand {
 
   setVersion (version) {
     this.version = version
+    if (this.skin) this.setSkin(this.skin.url, this.skin.model) // the default skin is in the version's textures
     const name = this.itemName
     this.itemName = undefined
     this.setItem(name)
@@ -66,19 +67,25 @@ class Hand {
 
   // skin: a texture URL (null: the default skin for the model); model: 'wide' (Steve) or 'slim' (Alex)
   setSkin (skin, model = 'wide') {
+    this.skin = { url: skin, model }
     const slim = model === 'slim'
     if (this.arm) { this.armRoot.remove(this.arm); this.arm.geometry.dispose() }
     // PlayerModel's right arm: pivot (-5, 2, 0), or (-5, 2.5, 0) and 3 px wide for the slim model
     this.arm = new THREE.Mesh(skinBox(slim ? -2 : -3, -2, -2, slim ? 3 : 4, 12, 4, 40, 16), this.armMaterial)
     this.arm.position.set(-5, slim ? 2.5 : 2, 0)
     this.armRoot.add(this.arm)
-    const url = skin || `textures/1.16.4/entity/${slim ? 'alex' : 'steve'}.png`
-    loadTexture(url, texture => {
+    const apply = texture => {
       texture.magFilter = THREE.NearestFilter
       texture.minFilter = THREE.NearestFilter
       this.armMaterial.map = texture
       this.armMaterial.needsUpdate = true
-    })
+    }
+    // the default skins: entity/player/{wide,slim}/ since 1.20.2, entity/{steve,alex} before
+    const name = slim ? 'alex' : 'steve'
+    const older = `textures/1.16.4/entity/${name}.png`
+    if (skin) return loadTexture(skin, apply, () => loadTexture(older, apply))
+    if (!this.version) return
+    loadTexture(`textures/${this.version}/entity/player/${slim ? 'slim' : 'wide'}/${name}.png`, apply, () => loadTexture(older, apply))
   }
 
   setItem (name) {

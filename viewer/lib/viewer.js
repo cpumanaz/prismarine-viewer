@@ -63,6 +63,7 @@ class Viewer {
     }
     console.log(`Using version: ${version} (assets: ${assetsVersion})`)
     this.version = version
+    this.assetsVersion = assetsVersion
     this.world.setVersion(version, assetsVersion)
     this.sky.setAssetsVersion(assetsVersion)
     this.hand.setVersion(assetsVersion)

@@ -1,7 +1,29 @@
 /* global THREE */
 
 const entities = require('./entities.json')
-const { loadTexture } = globalThis.isElectron ? require('../utils.electron.js') : require('../utils')
+const { loadTexture, loadJSON } = globalThis.isElectron ? require('../utils.electron.js') : require('../utils')
+
+// entities.json names its textures the 1.16 way (textures/entity/pig/pig). Each asset set has an
+// entity_textures.json, written by the prerender, saying where those are in it now (entity/pig/pig_temperate);
+// a set without one is taken to keep the 1.16 layout.
+const textureMaps = {}
+function resolveTexture (version, texture, cb) {
+  if (!textureMaps[version]) {
+    textureMaps[version] = new Promise(resolve => loadJSON(`textures/${version}/entity_textures.json`, resolve, { onError: () => resolve(null) }))
+  }
+  textureMaps[version].then(map => {
+    // a name the map does not list (a retexture for a newer mob) is taken as a path in this set
+    const rel = map && map[texture] !== undefined ? map[texture] : texture.replace(/^textures\//, '')
+    cb(rel ? `textures/${version}/${rel}.png` : null)
+  })
+}
+
+const warned = new Set()
+function warnMissing (texture) {
+  if (warned.has(texture)) return
+  warned.add(texture)
+  console.warn(`entity texture not found: ${texture}`)
+}
 let createCanvas
 try { ({ createCanvas } = require('canvas')) } catch {}
 
@@ -130,7 +152,14 @@ function addCube (attr, boneId, bone, cube, texWidth = 64, texHeight = 64) {
   }
 }
 
-function applyTexture (material, texture) {
+// size: the [width, height] the model's UVs are laid out for. Newer textures are often taller (64x64 where the
+// model says 64x32, with the old layout in the top half): scale the UVs to the part of the image they mean.
+function applyTexture (material, texture, size) {
+  if (size && texture.image && (texture.image.width !== size[0] || texture.image.height !== size[1])) {
+    texture = texture.clone()
+    texture.repeat.set(size[0] / texture.image.width, size[1] / texture.image.height)
+    texture.needsUpdate = true
+  }
   texture.magFilter = THREE.NearestFilter
   texture.minFilter = THREE.NearestFilter
   texture.flipY = false
@@ -187,7 +216,8 @@ function prepareSkin (texture) {
   return prepared
 }
 
-function getMesh (texture, jsonModel, override) {
+// texture: the entities.json name of the model's texture (or null); override: a URL drawn over it (a skin)
+function getMesh (texture, jsonModel, override, version) {
   const bones = {}
 
   const geoData = {
@@ -264,30 +294,36 @@ function getMesh (texture, jsonModel, override) {
   // never sees (a player across the server) costs no fetch.
   mesh.onBeforeRender = () => {
     mesh.onBeforeRender = () => {}
-    if (texture) {
-      loadTexture(texture, texture => {
-        applyTexture(material, texture)
-        if (override) loadTexture(override, texture => applyTexture(material, prepareSkin(texture)))
-      })
-    } else {
-      loadTexture(override, texture => applyTexture(material, texture))
+    const size = [jsonModel.texturewidth || 64, jsonModel.textureheight || 64]
+    // the skin goes on whether or not the default texture loaded
+    const applyOverride = (prepare) => {
+      if (override) loadTexture(override, t => applyTexture(material, prepare ? prepareSkin(t) : t, size), () => warnMissing(override))
     }
+    if (!texture) return applyOverride(false)
+    resolveTexture(version, texture, url => {
+      if (!url) { warnMissing(texture); return applyOverride(true) }
+      loadTexture(url, t => { applyTexture(material, t, size); applyOverride(true) }, () => { warnMissing(url); applyOverride(true) })
+    })
   }
 
   return mesh
 }
 
 class Entity {
-  constructor (version, type, scene, textures = {}) {
+  // version: the asset set to take textures from; textures: URLs drawn over a geometry's texture (skins);
+  // retexture: an entities.json-style texture name used instead of the model's own (a mob drawn with a
+  // relative's model, such as the glow squid with the squid's)
+  constructor (version, type, scene, textures = {}, retexture = null) {
     const e = entities[type]
     if (!e) throw new Error(`Unknown entity ${type}`)
 
     this.mesh = new THREE.Object3D()
     for (const [name, jsonModel] of Object.entries(e.geometry)) {
-      const texture = e.textures[name]
+      // a model whose texture list only has variants (the villager's professions) gets its base,
+      // entity/<type>/<type>, for its default geometry
+      const texture = (name === 'default' && retexture) || e.textures[name] || (name === 'default' ? `textures/entity/${type}/${type}` : undefined)
       if (!texture && !textures[name]) continue
-      // console.log(JSON.stringify(jsonModel, null, 2))
-      const mesh = getMesh(texture && texture.replace('textures', 'textures/' + version) + '.png', jsonModel, textures[name])
+      const mesh = getMesh(texture || null, jsonModel, textures[name], version)
       /* const skeletonHelper = new THREE.SkeletonHelper( mesh )
       skeletonHelper.material.linewidth = 2
       scene.add( skeletonHelper ) */
@@ -295,5 +331,7 @@ class Entity {
     }
   }
 }
+
+Entity.has = (type) => !!entities[type]
 
 module.exports = Entity
