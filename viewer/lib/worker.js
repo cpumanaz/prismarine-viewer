@@ -43,7 +43,7 @@ self.onmessage = ({ data }) => {
   if (data.type === 'version') {
     world = new World(data.version)
   } else if (data.type === 'blockStates') {
-    blocksStates = data.json
+    blocksStates = typeof data.json === 'string' ? JSON.parse(data.json) : data.json
   } else if (data.type === 'dirty') {
     const loc = new Vec3(data.x, data.y, data.z)
     setSectionDirty(loc, data.value)

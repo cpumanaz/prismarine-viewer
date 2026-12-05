@@ -26,10 +26,11 @@ function loadPixels (texture, cb) {
   pixelCache[texture].then(cb)
 }
 
-function loadJSON (url, callback) {
+// raw: hand back the text unparsed, for a caller that only passes it on to workers
+function loadJSON (url, callback, { raw = false } = {}) {
   const xhr = new XMLHttpRequest()
   xhr.open('GET', url, true)
-  xhr.responseType = 'json'
+  xhr.responseType = raw ? 'text' : 'json'
   xhr.onload = function () {
     const status = xhr.status
     if (status === 200) {

@@ -135,7 +135,9 @@ class WorldRenderer {
     const loadBlockStates = () => {
       return new Promise(resolve => {
         if (this.blockStatesData) return resolve(this.blockStatesData)
-        return loadJSON(`blocksStates/${this.assetsVersion}.json`, resolve)
+        // as text where the loader allows it: posting the parsed object structured-clones megabytes per worker
+        // on the main thread (about 200 ms for 4 workers); a string is copied cheaply and each worker parses it
+        return loadJSON(`blocksStates/${this.assetsVersion}.json`, resolve, { raw: true })
       })
     }
     loadBlockStates().then((blockStates) => {
