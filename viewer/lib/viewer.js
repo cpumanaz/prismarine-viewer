@@ -4,6 +4,7 @@ const { WorldRenderer } = require('./worldrenderer')
 const { Entities } = require('./entities')
 const { Primitives } = require('./primitives')
 const { Sky } = require('./sky')
+const { Hand } = require('./hand')
 const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
 
@@ -14,6 +15,7 @@ class Viewer {
     // fade into the sky before the edge of the loaded chunks: a horizon, not a cliff (its colour follows the sky)
     this.scene.fog = new THREE.Fog('lightblue', 40, 88)
     this.sky = new Sky(this.scene)
+    this.hand = new Hand()
 
     this.ambientLight = new THREE.AmbientLight(0xcccccc)
     this.scene.add(this.ambientLight)
@@ -61,6 +63,7 @@ class Viewer {
     this.version = version
     this.world.setVersion(version, assetsVersion)
     this.sky.setAssetsVersion(assetsVersion)
+    this.hand.setVersion(assetsVersion)
     this.entities.setVersion(assetsVersion)
     this.primitives.clear()
     return true
@@ -148,6 +151,14 @@ class Viewer {
       this.removeColumn(x, z)
     })
 
+    // the bot itself: its hand for the first-person view
+    emitter.on('self', (s) => {
+      if (s.held !== undefined) this.hand.setItem(s.held)
+      if (s.skinModel) this.hand.setSkin(s.skin || null, s.skinModel)
+      if (s.light) this.hand.setLight(s.light)
+      if (s.swing) this.hand.swing()
+    })
+
     emitter.on('time', (t) => {
       this.sky.setTime(t)
       if (t.msPerTick !== undefined) this.setTickMs(t.msPerTick)
@@ -175,6 +186,16 @@ class Viewer {
     this.world.setSkyLight(sky)
     this.world.update()
     this.entities.animate(sky)
+    const now = performance.now()
+    const ticks = this.lastFrame === undefined || !Number.isFinite(this.tickMs) ? 0 : (now - this.lastFrame) / this.tickMs
+    this.lastFrame = now
+    this.hand.visible = this.firstPersonMotion !== null
+    this.hand.update(ticks, this.camera.aspect, sky)
+  }
+
+  // what is drawn over the world after it: the first-person hand
+  renderOverlay (renderer) {
+    this.hand.render(renderer)
   }
 
   async waitForChunksToRender () {

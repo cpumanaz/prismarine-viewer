@@ -52,6 +52,23 @@ function timePacket (bot) {
   return { timeOfDay: bot.time?.timeOfDay, dimension: bot.game?.dimension, moonPhase: bot.time?.moonPhase, msPerTick: Number.isFinite(msPerTick) ? msPerTick : null }
 }
 
+// The bot's own hand, for the first-person view: what it holds, its skin, the light at its eyes. A swing is
+// seen in the arm_animation packets the bot sends (bot.swingArm, attacks and digging all send one).
+function selfPacket (bot) {
+  const e = bot.entity
+  return { held: bot.heldItem ? bot.heldItem.name : null, light: e ? lightAt(bot, e) : undefined, ...(e ? playerSkin(bot, e) : {}) }
+}
+
+function hookSwings (bot) {
+  if (bot.__viewerSwingHook) return
+  bot.__viewerSwingHook = true
+  const write = bot._client.write.bind(bot._client)
+  bot._client.write = (name, params) => {
+    if (name === 'arm_animation') bot.emit('viewerSwing', params && params.hand)
+    return write(name, params)
+  }
+}
+
 // what a viewer needs to draw an entity it has not seen before
 function spawnPacket (bot, e) {
   return { light: lightAt(bot, e), id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) }
@@ -124,6 +141,20 @@ class WorldView extends EventEmitter {
       time: function () {
         worldView.emitter.emit('time', timePacket(bot))
       },
+      heldItemChanged: function () {
+        worldView.emitter.emit('self', { held: bot.heldItem ? bot.heldItem.name : null })
+      },
+      viewerSwing: function (hand) {
+        // the main hand (0, or 'main_hand' as 26.x names it); the offhand is not drawn
+        if (!hand || hand === 'main_hand') worldView.emitter.emit('self', { swing: true })
+      },
+      move: function () {
+        const light = bot.entity && lightAt(bot, bot.entity)
+        if (light && String(light) !== String(worldView.selfLight)) {
+          worldView.selfLight = light
+          worldView.emitter.emit('self', { light })
+        }
+      },
       tickRate: function () {
         worldView.emitter.emit('time', timePacket(bot))
       },
@@ -137,6 +168,8 @@ class WorldView extends EventEmitter {
       bot.on(evt, listener)
     }
     this.emitter.emit('time', timePacket(bot))
+    hookSwings(bot)
+    this.emitter.emit('self', selfPacket(bot))
 
     for (const id in bot.entities) {
       const e = bot.entities[id]
@@ -153,6 +186,7 @@ class WorldView extends EventEmitter {
   async sendSnapshot (bot, emitter) {
     emitter.emit('version', bot.version)
     emitter.emit('time', timePacket(bot))
+    emitter.emit('self', selfPacket(bot))
     for (const key of Object.keys(this.loadedChunks)) {
       const [x, z] = key.split(',').map(Number)
       const column = await this.world.getColumnAt(new Vec3(x, 0, z))
