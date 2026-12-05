@@ -153,6 +153,9 @@ function renderLiquid (world, cursor, texture, type, biome, water, attr) {
     const v = texture.v
     const su = texture.su
     const sv = texture.sv
+    const own = flatLight(world, cursor)
+    const out = flatLight(world, cursor.offset(...dir))
+    const faceLight = [Math.max(own[0], out[0]), Math.max(own[1], out[1])]
 
     for (const pos of corners) {
       const height = cornerHeights[pos[2] * 2 + pos[0]]
@@ -164,8 +167,33 @@ function renderLiquid (world, cursor, texture, type, biome, water, attr) {
       attr.t_uvs.push(pos[3] * su + u, pos[4] * sv * (pos[1] ? 1 : height) + v)
       attr.t_animations.push(texture.frames || 1, texture.frametime || 1, texture.framestep || 0)
       attr.t_colors.push(tint[0], tint[1], tint[2])
+      attr.t_lights.push(...faceLight)
     }
   }
+}
+
+// Smooth lighting as vanilla's ModelBlockRenderer does it: a vertex takes the mean light of the four blocks
+// touching it in the layer in front of the face (the block in front, the two sides, the corner). A block
+// that reads 0 (an opaque one) counts as the block in front, and the corner is not seen past two opaque sides.
+// Block and sky light are averaged separately and pushed as one vertex attribute, scaled to 0..1; the shader
+// turns them into brightness with the time of day, so night does not need a remesh.
+function smoothLight (world, front, side1, side2, corner, cornerHidden) {
+  const f = world.getLight(front)
+  const samples = [f, world.getLight(side1), world.getLight(side2), cornerHidden ? null : world.getLight(corner)]
+  let b = 0
+  let s = 0
+  for (let sample of samples) {
+    if (sample === null) sample = samples[1]
+    if (sample[0] === 0 && sample[1] === 0) sample = f
+    b += sample[0]
+    s += sample[1]
+  }
+  return [b / 60, s / 60]
+}
+
+function flatLight (world, pos) {
+  const [b, s] = world.getLight(pos)
+  return [b / 15, s / 15]
 }
 
 function vecadd3 (a, b) {
@@ -335,6 +363,7 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
       attr.animations.push(eFace.texture.frames || 1, eFace.texture.frametime || 1, eFace.texture.framestep || 0)
 
       let light = 1
+      let vertexLight
       if (doAO) {
         const dx = pos[0] * 2 - 1
         const dy = pos[1] * 2 - 1
@@ -355,9 +384,14 @@ function renderElement (world, cursor, element, doAO, attr, globalMatrix, global
         const ao = (side1Block && side2Block) ? 0 : (3 - (side1Block + side2Block + cornerBlock))
         light = (ao + 1) / 4
         aos.push(ao)
+        vertexLight = smoothLight(world, cursor.offset(...dir), cursor.offset(...side1Dir), cursor.offset(...side2Dir), cursor.offset(...cornerDir), side1Block && side2Block)
+      } else {
+        // no smooth lighting (cross plants and the like): the light where the block is, or in front of a culled face
+        vertexLight = eFace.cullface ? flatLight(world, cursor.offset(...dir)) : flatLight(world, cursor)
       }
 
       attr.colors.push(tint[0] * light, tint[1] * light, tint[2] * light)
+      attr.lights.push(vertexLight[0], vertexLight[1])
     }
 
     if (doAO && aos[0] + aos[3] >= aos[1] + aos[2]) {
@@ -384,11 +418,13 @@ function getSectionGeometry (sx, sy, sz, world, blocksStates) {
     colors: [],
     uvs: [],
     animations: [],
+    lights: [],
     t_positions: [],
     t_normals: [],
     t_colors: [],
     t_uvs: [],
     t_animations: [],
+    t_lights: [],
     indices: []
   }
 
@@ -451,18 +487,21 @@ function getSectionGeometry (sx, sy, sz, world, blocksStates) {
   attr.colors.push(...attr.t_colors)
   attr.uvs.push(...attr.t_uvs)
   attr.animations.push(...attr.t_animations)
+  attr.lights.push(...attr.t_lights)
 
   delete attr.t_positions
   delete attr.t_normals
   delete attr.t_colors
   delete attr.t_uvs
   delete attr.t_animations
+  delete attr.t_lights
 
   attr.positions = new Float32Array(attr.positions)
   attr.normals = new Float32Array(attr.normals)
   attr.colors = new Float32Array(attr.colors)
   attr.uvs = new Float32Array(attr.uvs)
   attr.animations = new Float32Array(attr.animations)
+  attr.lights = new Float32Array(attr.lights)
 
   return attr
 }

@@ -3,6 +3,7 @@ const TWEEN = require('@tweenjs/tween.js')
 const { WorldRenderer } = require('./worldrenderer')
 const { Entities } = require('./entities')
 const { Primitives } = require('./primitives')
+const { Sky } = require('./sky')
 const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
 
@@ -10,8 +11,9 @@ class Viewer {
   constructor (renderer) {
     this.scene = new THREE.Scene()
     this.scene.background = new THREE.Color('lightblue')
-    // fade into the sky before the edge of the loaded chunks: a horizon, not a cliff
+    // fade into the sky before the edge of the loaded chunks: a horizon, not a cliff (its colour follows the sky)
     this.scene.fog = new THREE.Fog('lightblue', 40, 88)
+    this.sky = new Sky(this.scene)
 
     this.ambientLight = new THREE.AmbientLight(0xcccccc)
     this.scene.add(this.ambientLight)
@@ -57,6 +59,7 @@ class Viewer {
     console.log(`Using version: ${version} (assets: ${assetsVersion})`)
     this.version = version
     this.world.setVersion(version, assetsVersion)
+    this.sky.setAssetsVersion(assetsVersion)
     this.entities.setVersion(assetsVersion)
     this.primitives.clear()
     return true
@@ -137,6 +140,10 @@ class Viewer {
       this.removeColumn(x, z)
     })
 
+    emitter.on('time', (t) => {
+      this.sky.setTime(t)
+    })
+
     emitter.on('blockUpdate', ({ pos, stateId }) => {
       this.setBlockStateId(new Vec3(pos.x, pos.y, pos.z), stateId)
     })
@@ -155,8 +162,10 @@ class Viewer {
   update () {
     if (this.firstPersonMotion) this.applyFirstPersonPose(this.firstPersonPose(performance.now()))
     TWEEN.update()
+    const sky = this.sky.update(this.camera, this.scene)
+    this.world.setSkyLight(sky)
     this.world.update()
-    this.entities.animate()
+    this.entities.animate(sky)
   }
 
   async waitForChunksToRender () {

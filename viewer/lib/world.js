@@ -54,6 +54,14 @@ class World {
     return true
   }
 
+  // [block light, sky light] at pos, from the column's own light data. A column not loaded reads as open sky.
+  getLight (pos) {
+    const column = this.columns[columnKey(Math.floor(pos.x / 16) * 16, Math.floor(pos.z / 16) * 16)]
+    if (!column) return [0, 15]
+    const loc = posInChunk(pos)
+    return [column.getBlockLight(loc), column.getSkyLight(loc)]
+  }
+
   getBlock (pos) {
     const key = columnKey(Math.floor(pos.x / 16) * 16, Math.floor(pos.z / 16) * 16)
 

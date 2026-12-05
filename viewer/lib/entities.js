@@ -4,6 +4,7 @@ const TWEEN = require('@tweenjs/tween.js')
 const Entity = require('./entity/Entity')
 const { getItemMesh, animateItem } = require('./entity/Item')
 const { dispose3 } = require('./dispose')
+const { brightness } = require('./sky')
 
 const { createCanvas } = require('canvas')
 
@@ -52,6 +53,15 @@ function getEntityMesh (entity, scene, version) {
   }
 
   return missingModel(entity)
+}
+
+// light an entity like the blocks around it: multiply its materials' colour by the brightness at its position
+// (block and sky light from the server, the sky state of this frame)
+// (traversed each frame: an item's mesh arrives once its texture has loaded)
+function shade (mesh, sky) {
+  const [b, s] = mesh.light || [0, 15]
+  const v = brightness(b, s, sky)
+  mesh.traverse(o => { for (const m of [].concat(o.material || [])) if (m.color && !o.isSprite) m.color.setRGB(v, v, v) })
 }
 
 function missingModel (entity) {
@@ -119,7 +129,7 @@ class Entities {
     this.clear()
   }
 
-  animate () {
+  animate (sky) {
     const now = performance.now()
     const ticks = (now - this.lastAnimate) / 50
     this.lastAnimate = now
@@ -127,6 +137,7 @@ class Entities {
     for (const mesh of Object.values(this.entities)) {
       if (mesh.walk) animateWalk(mesh, ticks)
       if (mesh.item) animateItem(mesh, ticks)
+      if (sky) shade(mesh, sky)
     }
   }
 
@@ -169,6 +180,7 @@ class Entities {
       delete this.entities[entity.id]
     }
 
+    if (entity.light) e.light = entity.light
     if (entity.pos) {
       new TWEEN.Tween(e.position).to({ x: entity.pos.x, y: entity.pos.y, z: entity.pos.z }, 50).start()
     }

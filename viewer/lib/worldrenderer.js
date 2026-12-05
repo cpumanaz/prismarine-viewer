@@ -32,11 +32,26 @@ class WorldRenderer {
     // carries (frames, frametime, framestep) and the shader steps down the run
     // in ticks. The step is per-vertex rather than a uniform because tiles keep
     // their native resolution, so frame height varies across the atlas.
-    this.uniforms = { time: { value: 0 } }
+    //
+    // Light: each vertex carries its block and sky light (0..1, from the mesher). Brightness follows vanilla's
+    // lightmap: a level l of 15 gives l' / (4 - 3 l'), sky light is first reduced by skyDarken (0 at noon, up to
+    // 11 at midnight; the sky light 15 of a field at night becomes 4), block light is slightly warm, and a floor
+    // (ambient) keeps level 0 from pure black. Changing the time only changes uniforms, never the meshes.
+    this.uniforms = { time: { value: 0 }, skyDarken: { value: 0 }, skyLightOn: { value: 1 }, ambient: { value: 0.04 } }
     this.material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.uniforms)
       shader.vertexShader = shader.vertexShader
-        .replace('#include <common>', 'attribute vec3 animation;\nuniform float time;\n#include <common>')
+        .replace('#include <common>', 'attribute vec3 animation;\nattribute vec2 light;\nuniform float time;\nuniform float skyDarken;\nuniform float skyLightOn;\nuniform float ambient;\n#include <common>')
+        .replace('#include <color_vertex>', `#include <color_vertex>
+#ifdef USE_COLOR
+{
+  float b = light.x;
+  float s = skyLightOn * max(0.0, light.y * 15.0 - skyDarken) / 15.0;
+  vec3 bc = vec3(1.0, 0.93, 0.82) * (b / (4.0 - 3.0 * b));
+  vec3 sc = vec3(s / (4.0 - 3.0 * s));
+  vColor.rgb *= ambient + (1.0 - ambient) * max(bc, sc);
+}
+#endif`)
         .replace('#include <uv_vertex>', '#include <uv_vertex>\n#ifdef USE_UV\nvUv.y += mod(floor(time / animation.y), animation.x) * animation.z;\n#endif')
     }
 
@@ -68,6 +83,7 @@ class WorldRenderer {
           geometry.setAttribute('color', new THREE.BufferAttribute(data.geometry.colors, 3))
           geometry.setAttribute('uv', new THREE.BufferAttribute(data.geometry.uvs, 2))
           geometry.setAttribute('animation', new THREE.BufferAttribute(data.geometry.animations, 3))
+          geometry.setAttribute('light', new THREE.BufferAttribute(data.geometry.lights, 2))
           geometry.setIndex(data.geometry.indices)
 
           mesh = new THREE.Mesh(geometry, this.material)
@@ -145,6 +161,13 @@ class WorldRenderer {
         worker.postMessage({ type: 'blockStates', json: blockStates })
       }
     })
+  }
+
+  // the sky's effect on block light, from the sky state (sky.js): see the shader above
+  setSkyLight ({ skyDarken, skyLightOn, ambient }) {
+    this.uniforms.skyDarken.value = skyDarken
+    this.uniforms.skyLightOn.value = skyLightOn ? 1 : 0
+    this.uniforms.ambient.value = ambient
   }
 
   update () {

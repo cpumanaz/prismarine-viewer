@@ -34,9 +34,24 @@ function droppedItemName (registry, entity) {
   }
 }
 
+// [block light, sky light] where an entity is (its middle), so the viewer lights it like the blocks around it
+function lightAt (bot, e) {
+  try {
+    const p = e.position.offset(0, (e.height || 0) / 2, 0).floored()
+    return [bot.world.getBlockLight(p) ?? 0, bot.world.getSkyLight(p) ?? 15]
+  } catch {
+    return undefined
+  }
+}
+
+// the time and place, for the sky and for how much sky light counts
+function timePacket (bot) {
+  return { timeOfDay: bot.time?.timeOfDay, dimension: bot.game?.dimension, moonPhase: bot.time?.moonPhase }
+}
+
 // what a viewer needs to draw an entity it has not seen before
 function spawnPacket (bot, e) {
-  return { id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) }
+  return { light: lightAt(bot, e), id: e.id, name: e.name, pos: e.position, width: e.width, height: e.height, username: e.username, riding: !!e.vehicle, itemName: droppedItemName(bot.registry, e), ...playerSkin(bot, e) }
 }
 
 class WorldView extends EventEmitter {
@@ -77,7 +92,7 @@ class WorldView extends EventEmitter {
         if (itemName !== undefined) worldView.emitter.emit('entity', { id: e.id, pos: e.position, itemName })
       },
       entityMoved: function (e) {
-        worldView.emitter.emit('entity', { id: e.id, pos: e.position, pitch: e.pitch, yaw: e.yaw })
+        worldView.emitter.emit('entity', { id: e.id, pos: e.position, pitch: e.pitch, yaw: e.yaw, light: lightAt(bot, e) })
       },
       entityAttach: function (e) {
         worldView.emitter.emit('entity', { id: e.id, riding: true })
@@ -103,6 +118,9 @@ class WorldView extends EventEmitter {
       login: function () {
         worldView.setWorld(bot.world)
       },
+      time: function () {
+        worldView.emitter.emit('time', timePacket(bot))
+      },
       blockUpdate: function (oldBlock, newBlock) {
         const stateId = newBlock.stateId ? newBlock.stateId : ((newBlock.type << 4) | newBlock.metadata)
         worldView.emitter.emit('blockUpdate', { pos: oldBlock.position, stateId })
@@ -112,6 +130,7 @@ class WorldView extends EventEmitter {
     for (const [evt, listener] of Object.entries(this.listeners[bot.username])) {
       bot.on(evt, listener)
     }
+    this.emitter.emit('time', timePacket(bot))
 
     for (const id in bot.entities) {
       const e = bot.entities[id]
@@ -127,6 +146,7 @@ class WorldView extends EventEmitter {
   // Lets one WorldView serve many viewers, each joining whenever it likes.
   async sendSnapshot (bot, emitter) {
     emitter.emit('version', bot.version)
+    emitter.emit('time', timePacket(bot))
     for (const key of Object.keys(this.loadedChunks)) {
       const [x, z] = key.split(',').map(Number)
       const column = await this.world.getColumnAt(new Vec3(x, 0, z))
@@ -223,4 +243,4 @@ class WorldView extends EventEmitter {
   }
 }
 
-module.exports = { WorldView }
+module.exports = { WorldView, lightAt, timePacket }
