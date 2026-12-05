@@ -7,6 +7,7 @@ const { dispose3 } = require('./dispose')
 const { brightness } = require('./sky')
 
 const HURT_TICKS = 10 // LivingEntity.hurtDuration
+const SWING_TICKS = 6 // LivingEntity.getCurrentSwingDuration
 const DEATH_TICKS = 20 // LivingEntity.tickDeath: the body is removed after 20 ticks
 
 const { createCanvas } = require('canvas')
@@ -56,6 +57,20 @@ function getEntityMesh (entity, scene, version) {
   }
 
   return missingModel(entity)
+}
+
+// HumanoidModel.setupAttackAnimation, roughly: the right arm (after the walk pose) lifts and strikes down
+// across the body, with a twist of the torso's worth of yaw, over the swing's duration in ticks
+function animateSwing (mesh, ticks) {
+  const s = mesh.swing
+  s.ticks += ticks
+  if (s.ticks >= s.duration) { delete mesh.swing; return }
+  const p = s.ticks / s.duration
+  const arm = mesh.walk.limbs.rightArm
+  const lift = Math.sin(Math.sqrt(p) * Math.PI)
+  arm.rotation.x += lift * 1.2 + Math.sin(p * Math.PI) * 0.4
+  arm.rotation.y += lift * 0.4
+  arm.rotation.z += Math.sin(p * Math.PI) * -0.3
 }
 
 // light an entity like the blocks around it: multiply its materials' colour by the brightness at its position
@@ -143,6 +158,7 @@ class Entities {
     if (ticks === 0) return
     for (const mesh of Object.values(this.entities)) {
       if (mesh.walk) animateWalk(mesh, ticks)
+      if (mesh.swing) animateSwing(mesh, ticks)
       if (mesh.item) animateItem(mesh, ticks)
       if (mesh.deathTicks !== undefined) {
         // LivingEntityRenderer.setupRotations: the body tips over sideways, sqrt((t - 1) / 20 * 1.6) of 90 degrees
@@ -221,6 +237,7 @@ class Entities {
       if (entity.hurt) e.walk.speed = 1.5
     }
     if (entity.hurt) e.hurtTicks = 0
+    if (entity.swing && e.walk) e.swing = { ticks: 0, duration: entity.swingTicks || SWING_TICKS }
     if (entity.dead && e.deathTicks === undefined) {
       e.deathTicks = 0
       e.hurtTicks = 0 // vanilla keeps the red overlay on a dying entity

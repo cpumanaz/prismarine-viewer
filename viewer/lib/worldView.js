@@ -124,6 +124,10 @@ class WorldView extends EventEmitter {
         if (e === bot.entity) worldView.emitter.emit('self', { hurt: true }) // the camera's hurt tilt
         else worldView.emitter.emit('entity', { id: e.id, hurt: true })
       },
+      // a swing of the main hand: the animate packet (mineflayer's entitySwingArm) or 26.x's swing_animation
+      entitySwingArm: function (e) {
+        if (e !== bot.entity) worldView.emitter.emit('entity', { id: e.id, swing: true })
+      },
       entityDead: function (e) {
         worldView.emitter.emit('entity', { id: e.id, dead: true })
       },
@@ -171,6 +175,11 @@ class WorldView extends EventEmitter {
     for (const [evt, listener] of Object.entries(this.listeners[bot.username])) {
       bot.on(evt, listener)
     }
+    this.swingPacket = (packet) => {
+      if (packet.hand !== 0 || packet.entityId === bot.entity?.id) return
+      this.emitter.emit('entity', { id: packet.entityId, swing: true, swingTicks: packet.duration > 0 ? packet.duration : undefined })
+    }
+    bot._client.on('swing_animation', this.swingPacket)
     this.emitter.emit('time', timePacket(bot))
     hookSwings(bot)
     this.emitter.emit('self', selfPacket(bot))
@@ -202,6 +211,7 @@ class WorldView extends EventEmitter {
   }
 
   removeListenersFromBot (bot) {
+    if (this.swingPacket) bot._client.removeListener('swing_animation', this.swingPacket)
     for (const [evt, listener] of Object.entries(this.listeners[bot.username])) {
       bot.removeListener(evt, listener)
     }
