@@ -31,6 +31,13 @@ class Viewer {
     this.domElement = renderer.domElement
     this.playerHeight = 1.6
     this.isSneaking = false
+
+    // First-person camera. Poses arrive once per game tick (20 Hz), the screen refreshes at 60 Hz or more, so
+    // each new pose starts a glide from where the camera is now to the new pose, lasting the measured
+    // interval between poses: the camera keeps moving between ticks, one tick behind the bot.
+    this.firstPersonMotion = null // { from, to, start, duration }
+    this.poseInterval = 50 // ms, moving average of the time between poses
+    this.lastPoseAt = null
   }
 
   resetAll () {
@@ -76,11 +83,40 @@ class Viewer {
   }
 
   setFirstPersonCamera (pos, yaw, pitch) {
-    if (pos) {
-      let y = pos.y + this.playerHeight
-      if (this.isSneaking) y -= 0.3
-      new TWEEN.Tween(this.camera.position).to({ x: pos.x, y, z: pos.z }, 50).start()
+    const now = performance.now()
+    const current = this.firstPersonMotion ? this.firstPersonPose(now) : null
+    const to = {
+      x: pos ? pos.x : this.camera.position.x,
+      y: pos ? pos.y + this.playerHeight - (this.isSneaking ? 0.3 : 0) : this.camera.position.y,
+      z: pos ? pos.z : this.camera.position.z,
+      yaw,
+      pitch
     }
+    if (current) to.yaw = current.yaw + shortestAngle(yaw - current.yaw) // turn the short way round
+    const sinceLast = this.lastPoseAt === null ? null : now - this.lastPoseAt
+    if (sinceLast !== null && sinceLast < 4 && this.firstPersonMotion) {
+      // a second pose in the same burst (look and move of one tick): same glide, newer target
+      this.firstPersonMotion.to = to
+      return
+    }
+    if (sinceLast !== null) this.poseInterval += (Math.min(sinceLast, 250) - this.poseInterval) * 0.2
+    this.lastPoseAt = now
+    const jumped = !current || Math.hypot(to.x - current.x, to.y - current.y, to.z - current.z) > 8 // a teleport: cut, don't glide
+    // poses faster than the screen can show (a server at 200+ TPS): no glide, each frame shows the newest pose
+    const duration = jumped || this.poseInterval < 12 ? 0 : this.poseInterval
+    this.firstPersonMotion = { from: current || to, to, start: now, duration }
+    this.applyFirstPersonPose(duration === 0 ? to : this.firstPersonPose(now))
+  }
+
+  firstPersonPose (now) {
+    const { from, to, start, duration } = this.firstPersonMotion
+    const a = duration > 0 ? Math.min(1, (now - start) / duration) : 1
+    const lerp = (p, q) => p + (q - p) * a
+    return { x: lerp(from.x, to.x), y: lerp(from.y, to.y), z: lerp(from.z, to.z), yaw: lerp(from.yaw, to.yaw), pitch: lerp(from.pitch, to.pitch) }
+  }
+
+  applyFirstPersonPose ({ x, y, z, yaw, pitch }) {
+    this.camera.position.set(x, y, z)
     this.camera.rotation.set(pitch, yaw, 0, 'YXZ') // yaw, then pitch: 'ZYX' rolls the horizon whenever pitch is not 0
   }
 
@@ -117,6 +153,7 @@ class Viewer {
   }
 
   update () {
+    if (this.firstPersonMotion) this.applyFirstPersonPose(this.firstPersonPose(performance.now()))
     TWEEN.update()
     this.world.update()
     this.entities.animate()
@@ -125,6 +162,13 @@ class Viewer {
   async waitForChunksToRender () {
     await this.world.waitForChunksToRender()
   }
+}
+
+// the signed difference between two angles, in (-PI, PI]
+function shortestAngle (d) {
+  d = (d + Math.PI) % (2 * Math.PI)
+  if (d < 0) d += 2 * Math.PI
+  return d - Math.PI
 }
 
 module.exports = { Viewer }
