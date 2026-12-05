@@ -5,6 +5,7 @@ const { Entities } = require('./entities')
 const { Primitives } = require('./primitives')
 const { Sky } = require('./sky')
 const { Hand } = require('./hand')
+const { Cracks } = require('./cracks')
 const { getVersion } = require('./version')
 const { Vec3 } = require('vec3')
 
@@ -16,6 +17,7 @@ class Viewer {
     this.scene.fog = new THREE.Fog('lightblue', 40, 88)
     this.sky = new Sky(this.scene)
     this.hand = new Hand()
+    this.cracks = new Cracks(this.scene)
 
     this.ambientLight = new THREE.AmbientLight(0xcccccc)
     this.scene.add(this.ambientLight)
@@ -64,6 +66,7 @@ class Viewer {
     this.world.setVersion(version, assetsVersion)
     this.sky.setAssetsVersion(assetsVersion)
     this.hand.setVersion(assetsVersion)
+    this.cracks.setVersion(assetsVersion)
     this.entities.setVersion(assetsVersion)
     this.primitives.clear()
     return true
@@ -161,6 +164,10 @@ class Viewer {
       if (s.light) this.hand.setLight(s.light)
       if (s.swing) this.hand.swing()
       if (s.hurt) this.hurtTicks = 0
+    })
+
+    emitter.on('blockBreak', ({ pos, stage }) => {
+      this.cracks.set(pos, stage)
     })
 
     emitter.on('time', (t) => {

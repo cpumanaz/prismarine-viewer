@@ -139,6 +139,33 @@ class WorldView extends EventEmitter {
       entityEquip: function (e) {
         if (e !== bot.entity) worldView.emitter.emit('entity', { id: e.id, equipment: equipmentNames(e) })
       },
+      blockBreakProgressObserved: function (block, stage) {
+        worldView.emitter.emit('blockBreak', { pos: block.position, stage })
+      },
+      blockBreakProgressEnd: function (block) {
+        worldView.emitter.emit('blockBreak', { pos: block.position, stage: -1 })
+      },
+      // the bot's own digging, which the server does not send back to it: the stage from the dig time
+      physicsTick: function () {
+        const target = bot.targetDigBlock
+        const dig = worldView.digging
+        if (target && (!dig || !dig.pos.equals(target.position))) {
+          let total = 0
+          try { total = bot.digTime(target) } catch {}
+          worldView.digging = { pos: target.position.clone(), start: performance.now(), total, stage: -1 }
+        } else if (!target && dig) {
+          worldView.emitter.emit('blockBreak', { pos: dig.pos, stage: -1 })
+          worldView.digging = null
+          return
+        }
+        const d = worldView.digging
+        if (!d || !(d.total > 0)) return
+        const stage = Math.min(9, Math.floor((performance.now() - d.start) / d.total * 10))
+        if (stage !== d.stage) {
+          d.stage = stage
+          worldView.emitter.emit('blockBreak', { pos: d.pos, stage })
+        }
+      },
       entityDead: function (e) {
         worldView.emitter.emit('entity', { id: e.id, dead: true })
       },
