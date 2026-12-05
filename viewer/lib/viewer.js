@@ -40,6 +40,7 @@ class Viewer {
     this.firstPersonMotion = null // { from, to, start, duration }
     this.poseInterval = 50 // ms, moving average of the time between poses
     this.lastPoseAt = null
+    this.setTickMs(50)
   }
 
   resetAll () {
@@ -123,6 +124,13 @@ class Viewer {
     this.camera.rotation.set(pitch, yaw, 0, 'YXZ') // yaw, then pitch: 'ZYX' rolls the horizon whenever pitch is not 0
   }
 
+  // the length of a game tick: animations count game ticks, so they speed up with the server (null: frozen)
+  setTickMs (ms) {
+    this.tickMs = ms === null ? Infinity : Math.max(1, ms)
+    this.entities.tickMs = this.tickMs
+    this.world.tickMs = this.tickMs
+  }
+
   listen (emitter) {
     emitter.on('entity', (e) => {
       this.updateEntity(e)
@@ -142,6 +150,7 @@ class Viewer {
 
     emitter.on('time', (t) => {
       this.sky.setTime(t)
+      if (t.msPerTick !== undefined) this.setTickMs(t.msPerTick)
     })
 
     emitter.on('blockUpdate', ({ pos, stateId }) => {

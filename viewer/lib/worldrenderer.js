@@ -170,8 +170,11 @@ class WorldRenderer {
     this.uniforms.ambient.value = ambient
   }
 
+  // animated textures advance in game ticks
   update () {
-    this.uniforms.time.value = performance.now() / 50
+    const now = performance.now()
+    if (this.lastUpdate !== undefined && Number.isFinite(this.tickMs)) this.uniforms.time.value += (now - this.lastUpdate) / this.tickMs
+    this.lastUpdate = now
   }
 
   addColumn (x, z, chunk) {

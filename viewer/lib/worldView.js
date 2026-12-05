@@ -45,8 +45,11 @@ function lightAt (bot, e) {
 }
 
 // the time and place, for the sky and for how much sky light counts
+// with the length of a game tick in ms (the server's tick rate, as mineflayer measures it; 20 TPS when unknown),
+// so the browser runs animations in game ticks; a frozen server (/tick freeze) stops them
 function timePacket (bot) {
-  return { timeOfDay: bot.time?.timeOfDay, dimension: bot.game?.dimension, moonPhase: bot.time?.moonPhase }
+  const msPerTick = bot.tickFrozen ? Infinity : (typeof bot.msPerTick === 'function' ? bot.msPerTick() : 1000 / (bot.tickRate || 20))
+  return { timeOfDay: bot.time?.timeOfDay, dimension: bot.game?.dimension, moonPhase: bot.time?.moonPhase, msPerTick: Number.isFinite(msPerTick) ? msPerTick : null }
 }
 
 // what a viewer needs to draw an entity it has not seen before
@@ -119,6 +122,9 @@ class WorldView extends EventEmitter {
         worldView.setWorld(bot.world)
       },
       time: function () {
+        worldView.emitter.emit('time', timePacket(bot))
+      },
+      tickRate: function () {
         worldView.emitter.emit('time', timePacket(bot))
       },
       blockUpdate: function (oldBlock, newBlock) {

@@ -131,7 +131,7 @@ class Entities {
 
   animate (sky) {
     const now = performance.now()
-    const ticks = (now - this.lastAnimate) / 50
+    const ticks = Number.isFinite(this.tickMs) ? (now - this.lastAnimate) / (this.tickMs || 50) : 0
     this.lastAnimate = now
     if (ticks === 0) return
     for (const mesh of Object.values(this.entities)) {
