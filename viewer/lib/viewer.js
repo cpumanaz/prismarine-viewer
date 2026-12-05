@@ -79,7 +79,7 @@ class Viewer {
       if (this.isSneaking) y -= 0.3
       new TWEEN.Tween(this.camera.position).to({ x: pos.x, y, z: pos.z }, 50).start()
     }
-    this.camera.rotation.set(pitch, yaw, 0, 'ZYX')
+    this.camera.rotation.set(pitch, yaw, 0, 'YXZ') // yaw, then pitch: 'ZYX' rolls the horizon whenever pitch is not 0
   }
 
   listen (emitter) {
