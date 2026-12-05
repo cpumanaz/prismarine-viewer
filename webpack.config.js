@@ -78,6 +78,12 @@ const workerConfig = {
     filename: './worker.js'
   },
   resolve: {
+    // no code generated at run time, so the viewer runs under a CSP without 'unsafe-eval':
+    // both packages compile functions from strings when loaded, and the mesher uses neither
+    alias: {
+      'protodef-validator$': path.resolve(__dirname, 'viewer/lib/stubs/protodef-validator.js'),
+      'prismarine-nbt$': path.resolve(__dirname, 'viewer/lib/stubs/prismarine-nbt.js')
+    },
     fallback: {
       zlib: false
     }
