@@ -124,7 +124,10 @@ class Viewer {
 
   applyFirstPersonPose ({ x, y, z, yaw, pitch }) {
     this.camera.position.set(x, y, z)
-    this.camera.rotation.set(pitch, yaw, 0, 'YXZ') // yaw, then pitch: 'ZYX' rolls the horizon whenever pitch is not 0
+    // vanilla's bobHurt: the view rolls up to 14 degrees when the bot is hurt, sin(f^4 pi) over the 10 hurt ticks
+    const f = this.hurtTicks === undefined ? 0 : 1 - this.hurtTicks / 10
+    const roll = -Math.sin(f * f * f * f * Math.PI) * 14 * Math.PI / 180
+    this.camera.rotation.set(pitch, yaw, roll, 'YXZ') // yaw, then pitch: 'ZYX' rolls the horizon whenever pitch is not 0
   }
 
   // the length of a game tick: animations count game ticks, so they speed up with the server (null: frozen)
@@ -157,6 +160,7 @@ class Viewer {
       if (s.skinModel) this.hand.setSkin(s.skin || null, s.skinModel)
       if (s.light) this.hand.setLight(s.light)
       if (s.swing) this.hand.swing()
+      if (s.hurt) this.hurtTicks = 0
     })
 
     emitter.on('time', (t) => {
@@ -191,6 +195,11 @@ class Viewer {
     this.lastFrame = now
     this.hand.visible = this.firstPersonMotion !== null
     this.hand.update(ticks, this.camera.aspect, sky)
+    if (this.hurtTicks !== undefined) {
+      this.hurtTicks += ticks
+      if (this.hurtTicks >= 10) delete this.hurtTicks
+      if (this.firstPersonMotion) this.applyFirstPersonPose(this.firstPersonPose(now))
+    }
   }
 
   // what is drawn over the world after it: the first-person hand

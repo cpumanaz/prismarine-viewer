@@ -6,6 +6,8 @@ const { getItemMesh, animateItem } = require('./entity/Item')
 const { dispose3 } = require('./dispose')
 const { brightness } = require('./sky')
 
+const HURT_TICKS = 10 // LivingEntity.hurtDuration
+
 const { createCanvas } = require('canvas')
 
 function getEntityMesh (entity, scene, version) {
@@ -58,10 +60,14 @@ function getEntityMesh (entity, scene, version) {
 // light an entity like the blocks around it: multiply its materials' colour by the brightness at its position
 // (block and sky light from the server, the sky state of this frame)
 // (traversed each frame: an item's mesh arrives once its texture has loaded)
+// and tinted red while hurt: vanilla's overlay is red at 30% for the 10 ticks of hurtTime
 function shade (mesh, sky) {
   const [b, s] = mesh.light || [0, 15]
   const v = brightness(b, s, sky)
-  mesh.traverse(o => { for (const m of [].concat(o.material || [])) if (m.color && !o.isSprite) m.color.setRGB(v, v, v) })
+  const red = mesh.hurtTicks !== undefined ? 0.3 : 0
+  const r = v * (1 - red) + red
+  const gb = v * (1 - red)
+  mesh.traverse(o => { for (const m of [].concat(o.material || [])) if (m.color && !o.isSprite) m.color.setRGB(r, gb, gb) })
 }
 
 function missingModel (entity) {
@@ -137,6 +143,10 @@ class Entities {
     for (const mesh of Object.values(this.entities)) {
       if (mesh.walk) animateWalk(mesh, ticks)
       if (mesh.item) animateItem(mesh, ticks)
+      if (mesh.hurtTicks !== undefined) {
+        mesh.hurtTicks += ticks
+        if (mesh.hurtTicks >= HURT_TICKS) delete mesh.hurtTicks
+      }
       if (sky) shade(mesh, sky)
     }
   }
@@ -188,6 +198,7 @@ class Entities {
       if (entity.riding !== undefined) e.walk.riding = entity.riding
       if (entity.hurt) e.walk.speed = 1.5
     }
+    if (entity.hurt) e.hurtTicks = 0
     if (entity.yaw) {
       const da = (entity.yaw - e.rotation.y) % (Math.PI * 2)
       const dy = 2 * da % (Math.PI * 2) - da
